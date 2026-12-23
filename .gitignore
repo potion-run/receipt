@@ -1,0 +1,27 @@
+node_modules/
+lib/
+dist/
+*.tsbuildinfo
+_apalache-out/
+.env
+.DS_Store
+coverage/
+.tmp/
+*.tgz
+.npmrc.local
+
+# Agent-tool mirrors of `.agents/skills`; the canonical skill tree is checked in.
+/.agent/
+/.claude/
+/.codex/
+/.continue/
+/.cursor/
+/.gemini/
+/.opencode/
+/.pi/
+/.roo/
+/.windsurf/
+
+# Shallow source mirrors (populate via ./scripts/vendor-agent-sources.sh).
+.agent_sources/github.com/
+.agent-sources/

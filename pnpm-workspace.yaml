@@ -1,0 +1,21 @@
+packages:
+  - packages/*
+  - examples/*
+
+# One version per dependency for the whole workspace. A package that needs a
+# different line pins it locally and says why. The anti-slop-tested versions
+# are pinned exactly so the vendored plugins, Oxlint and tsrs stay one API.
+catalog:
+  "@effect/tsgo": "0.74.4"
+  "@enfect/oxlint": "0.10.1"
+  "@interfere/landmines": "0.1.0"
+  "@oxlint/plugins": "1.96.0"
+  "@types/node": "^26.6.12"
+  "@typescript-eslint/parser": "8.73.0"
+  effect: "^4.2.1"
+  eslint-plugin-ai-guard: "1.4.8"
+  oxfmt: "^0.84.0"
+  oxlint: "1.96.0"
+  oxlint-plugin-effect: "0.32.4"
+  tsrs: "7.1.0-beta.tsrs8"
+  typescript: "^7.1.2"

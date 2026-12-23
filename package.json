@@ -1,0 +1,31 @@
+{
+  "name": "recipt",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "integrity": "node tools/oxlint/anti-slop/integrity/run.ts",
+    "lint": "effect-tsgo --tsrs-lint oxlint -c oxlint.config.ts --type-check",
+    "lint:fix": "effect-tsgo --tsrs-lint oxlint -c oxlint.config.ts --type-check --fix",
+    "typecheck": "tsrs --noEmit -p tsconfig.json",
+    "vendor:agent-sources": "./scripts/vendor-agent-sources.sh"
+  },
+  "devDependencies": {
+    "@effect/tsgo": "catalog:",
+    "@enfect/oxlint": "catalog:",
+    "@interfere/landmines": "catalog:",
+    "@oxlint/plugins": "catalog:",
+    "@types/node": "catalog:",
+    "@typescript-eslint/parser": "catalog:",
+    "effect": "catalog:",
+    "eslint-plugin-ai-guard": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "oxlint-plugin-effect": "catalog:",
+    "tsrs": "catalog:",
+    "typescript": "catalog:"
+  },
+  "packageManager": "pnpm@12.30.1"
+}
