@@ -39,6 +39,8 @@ const updateState = (
     fees: state.fees,
     tips: state.tips,
     rounding: state.rounding,
+    taxExemption: state.taxExemption,
+    taxAudit: state.taxAudit,
   });
 
 const appendAdjustment = (
@@ -59,6 +61,26 @@ const missingLine = (lineId: string): InvalidPricingStateError =>
   InvalidPricingStateError.make({
     field: "lineId",
     reason: `Unknown line: ${lineId}`,
+  });
+
+const isDiscountableLine = (line: Model.LineItem): boolean => line.isDiscountable !== false;
+
+const discountableLines = (lines: ReadonlyArray<Model.LineItem>): ReadonlyArray<Model.LineItem> =>
+  Array.filter(lines, isDiscountableLine);
+
+const discountableGross = (
+  state: Model.PricingState,
+): Effect.Effect<Money.Money<string>, CurrencyMismatchError | InvalidScaleError> =>
+  Effect.gen(function* () {
+    const lines = discountableLines(state.lines);
+    const grosses = yield* Effect.forEach(lines, Ledger.lineGross, { concurrency: 1 });
+    const zero = yield* Money.zero(state.currency);
+
+    return yield* Effect.reduce(
+      grosses,
+      () => zero,
+      (total, amount) => Money.add(total, amount),
+    );
   });
 
 const makeAdjustment = (
@@ -97,7 +119,7 @@ export const orderPercent =
   ): DiscountRule<CurrencyMismatchError | InvalidScaleError> =>
   (state) =>
     Effect.gen(function* () {
-      const gross = yield* Ledger.gross(state);
+      const gross = yield* discountableGross(state);
 
       return yield* percentAdjustment(state, gross, toRate(percent), id, label);
     });
@@ -115,6 +137,10 @@ export const linePercent =
 
       if (Option.isNone(line)) {
         return yield* missingLine(lineId);
+      }
+
+      if (!isDiscountableLine(line.value)) {
+        return state;
       }
 
       const gross = yield* Ledger.lineGross(line.value);
@@ -152,8 +178,16 @@ const fixedAdjustment = (
   CurrencyMismatchError | InvalidScaleError | InvalidPricingStateError
 > =>
   Effect.gen(function* () {
-    if (lineId !== undefined && Option.isNone(findLine(state, lineId))) {
-      return yield* missingLine(lineId);
+    if (lineId !== undefined) {
+      const line = findLine(state, lineId);
+
+      if (Option.isNone(line)) {
+        return yield* missingLine(lineId);
+      }
+
+      if (!isDiscountableLine(line.value)) {
+        return state;
+      }
     }
 
     const normalized = yield* normalizeAmount(state, amount);
@@ -201,6 +235,10 @@ export const fixedPrice =
 
       if (Option.isNone(line)) {
         return yield* missingLine(lineId);
+      }
+
+      if (!isDiscountableLine(line.value)) {
+        return state;
       }
 
       const current = yield* Ledger.lineGross(line.value);
@@ -264,8 +302,10 @@ export const buyXGetY =
         return state;
       }
 
-      const eligible =
+      const matching =
         sku === undefined ? state.lines : Array.filter(state.lines, (line) => line.sku === sku);
+
+      const eligible = discountableLines(matching);
 
       if (eligible.length === 0) {
         return state;
@@ -323,6 +363,10 @@ const lineTierAdjustments = (
   label: string,
 ): Effect.Effect<ReadonlyArray<Model.Adjustment>, CurrencyMismatchError> =>
   Effect.gen(function* () {
+    if (!isDiscountableLine(line)) {
+      return [];
+    }
+
     const quantity = Quantity.toBase(line.quantity);
     const tier = selectTier(tiers, quantity);
 
@@ -359,9 +403,10 @@ export const tieredVolume =
 
 const lineWeights = (
   state: Model.PricingState,
+  lines: ReadonlyArray<Model.LineItem>,
 ): Effect.Effect<ReadonlyArray<bigint>, CurrencyMismatchError> =>
   Effect.gen(function* () {
-    const grosses = yield* Effect.forEach(state.lines, (line) => Ledger.lineGross(line), {
+    const grosses = yield* Effect.forEach(lines, (line) => Ledger.lineGross(line), {
       concurrency: 1,
     });
 
@@ -374,7 +419,7 @@ const lineWeights = (
 
     const hasPositive = Array.some(weights, (weight) => weight > 0n);
 
-    return hasPositive ? weights : Array.map(state.lines, () => 1n);
+    return hasPositive ? weights : Array.map(lines, () => 1n);
   });
 
 const allocateAdjustment = (
@@ -383,8 +428,12 @@ const allocateAdjustment = (
   weights: ReadonlyArray<Ratio>,
   strategy: RemainderStrategy,
 ): Effect.Effect<ReadonlyArray<Model.Adjustment>, InvalidRatiosError> => {
-  if (adjustment.lineId !== undefined || lines.length === 0) {
+  if (adjustment.lineId !== undefined) {
     return Effect.succeed([adjustment]);
+  }
+
+  if (lines.length === 0) {
+    return Effect.succeed([]);
   }
 
   return Effect.map(AllocateApi.allocate(adjustment.amount, weights, strategy), (shares) =>
@@ -416,11 +465,20 @@ const allocateState = (
       return state;
     }
 
-    const weights = yield* lineWeights(state);
+    const lines = discountableLines(state.lines);
+
+    if (lines.length === 0) {
+      return updateState(
+        state,
+        Array.filter(state.adjustments, (adjustment) => adjustment.lineId !== undefined),
+      );
+    }
+
+    const weights = yield* lineWeights(state, lines);
 
     const allocated = yield* Effect.forEach(
       state.adjustments,
-      (adjustment) => allocateAdjustment(adjustment, state.lines, weights, strategy),
+      (adjustment) => allocateAdjustment(adjustment, lines, weights, strategy),
       { concurrency: 1 },
     );
 

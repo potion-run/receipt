@@ -7,7 +7,12 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
+import * as Discount from "../src/Discount.ts";
+import * as Ledger from "../src/Ledger.ts";
 import * as Model from "../src/Model.ts";
+import * as Pipeline from "../src/Pipeline.ts";
+import * as Rule from "../src/Rule.ts";
+import * as Tax from "../src/Tax.ts";
 
 const makeMoney = (amount: bigint): Money.Money<string> =>
   Effect.runSync(Money.make(USD, amount, 2));
@@ -132,6 +137,58 @@ describe("core model schemas", () => {
     expectRoundTrip(Model.LineItem, line);
   });
 
+  it("round-trips LineItem metadata and opt-out flags", () => {
+    const line = Model.LineItem.make({
+      id: "line-3",
+      name: "Steak",
+      quantity: Count.each(1),
+      unitPrice: makeMoney(2500n),
+      modifiers: [],
+      tags: ["gluten-free", "featured"],
+      seat: "seat-1",
+      course: "entree",
+      isDiscountable: false,
+      isTaxExempt: true,
+    });
+
+    expectRoundTrip(Model.LineItem, line);
+  });
+
+  it("matches line metadata with hasTag, inSeat, and inCourse", () => {
+    const line = Model.LineItem.make({
+      id: "line-4",
+      name: "Wine",
+      quantity: Count.each(1),
+      unitPrice: makeMoney(1500n),
+      modifiers: [],
+      tags: ["vip", "patio"],
+      seat: "seat-2",
+      course: "main",
+    });
+
+    expect(Rule.hasTag("vip")(line)).toBe(true);
+    expect(Rule.hasTag(line, "patio")).toBe(true);
+    expect(Rule.hasTag("vegan")(line)).toBe(false);
+    expect(Rule.inSeat("seat-2")(line)).toBe(true);
+    expect(Rule.inSeat(line, "seat-1")).toBe(false);
+    expect(Rule.inCourse("main")(line)).toBe(true);
+    expect(Rule.inCourse(line, "dessert")).toBe(false);
+  });
+
+  it("does not match omitted metadata in line predicates", () => {
+    const line = Model.LineItem.make({
+      id: "line-5",
+      name: "Water",
+      quantity: Count.each(1),
+      unitPrice: makeMoney(200n),
+      modifiers: [],
+    });
+
+    expect(Rule.hasTag("vip")(line)).toBe(false);
+    expect(Rule.inSeat("seat-1")(line)).toBe(false);
+    expect(Rule.inCourse("main")(line)).toBe(false);
+  });
+
   it("round-trips Adjustment through Schema", () => {
     expectRoundTrip(Model.Adjustment, makeAdjustment());
   });
@@ -186,5 +243,149 @@ describe("core model schemas", () => {
     });
 
     expectRoundTrip(Model.PricingState, eur);
+  });
+});
+
+describe("line opt-out flags", () => {
+  const makeLineWith = (
+    id: string,
+    unitPrice: bigint,
+    fields: {
+      readonly isDiscountable?: boolean;
+      readonly isTaxExempt?: boolean;
+      readonly taxCategory?: string;
+    },
+  ): Model.LineItem =>
+    Model.LineItem.make({
+      id,
+      name: id,
+      quantity: Count.each(1),
+      unitPrice: makeMoney(unitPrice),
+      modifiers: [],
+      ...fields,
+    });
+
+  const makeState = (lines: ReadonlyArray<Model.LineItem>): Model.PricingState =>
+    Model.PricingState.make({
+      currency: USD,
+      lines,
+      adjustments: [],
+      taxLines: [],
+      fees: [],
+      tips: [],
+      rounding: [],
+    });
+
+  it("skips non-discountable lines in line and pro-rata order discounts", () => {
+    const state = makeState([
+      makeLineWith("line-1", 1000n, {}),
+      makeLineWith("line-2", 500n, { isDiscountable: false }),
+    ]);
+
+    const linePercent = Effect.runSync(Discount.linePercent(10, "line-2")(state));
+    expect(linePercent.adjustments.length).toBe(0);
+
+    const lineFixed = Effect.runSync(
+      Discount.lineFixed(makeMoney(100n), "line-2", "Line coupon")(state),
+    );
+
+    expect(lineFixed.adjustments.length).toBe(0);
+
+    const fixedPrice = Effect.runSync(
+      Discount.fixedPrice(makeMoney(100n), "line-2", "Fixed price")(state),
+    );
+
+    expect(fixedPrice.adjustments.length).toBe(0);
+
+    const orderPercent = Effect.runSync(Discount.orderPercent(10)(state));
+    expect(orderPercent.adjustments.length).toBe(1);
+    expect(orderPercent.adjustments[0]?.amount.amount).toBe(100n);
+
+    const proRata = Effect.runSync(
+      Discount.proRata(Discount.fixed(makeMoney(300n), "Coupon", "coupon"))(state),
+    );
+
+    expect(proRata.adjustments.length).toBe(1);
+    expect(proRata.adjustments[0]?.lineId).toBe("line-1");
+    expect(proRata.adjustments[0]?.amount.amount).toBe(300n);
+  });
+
+  it("skips non-discountable lines in order allocation and volume tiers", () => {
+    const state = makeState([
+      makeLineWith("line-1", 1000n, {}),
+      makeLineWith("line-2", 500n, { isDiscountable: false }),
+    ]);
+
+    const allocated = Effect.runSync(
+      Rule.allocate(Discount.fixed(makeMoney(100n), "Coupon", "coupon"))(state),
+    );
+
+    expect(allocated.adjustments.length).toBe(1);
+    expect(allocated.adjustments[0]?.lineId).toBe("line-1");
+    expect(allocated.adjustments[0]?.amount.amount).toBe(100n);
+
+    const tiered = Effect.runSync(
+      Discount.tieredVolume([{ minimumQuantity: 1, percent: 10 }])(state),
+    );
+
+    expect(tiered.adjustments.length).toBe(1);
+    expect(tiered.adjustments[0]?.lineId).toBe("line-1");
+    expect(tiered.adjustments[0]?.amount.amount).toBe(100n);
+  });
+
+  it("skips tax-exempt lines when computing tax", () => {
+    const state = makeState([
+      makeLineWith("line-1", 10000n, { taxCategory: "standard" }),
+      makeLineWith("line-2", 5000n, { taxCategory: "standard", isTaxExempt: true }),
+    ]);
+
+    const table = Tax.table(
+      [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)])],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(table), state));
+
+    expect(result.taxLines.length).toBe(1);
+    expect(result.taxLines[0]?.id).toBe("line-1:sales-tax");
+    expect(result.taxLines[0]?.base.amount).toBe(10000n);
+    expect(result.taxLines[0]?.amount.amount).toBe(1000n);
+    expect(Effect.runSync(Ledger.tax(result)).amount).toBe(1000n);
+  });
+
+  it("keeps non-discountable lines out of order discount tax allocation", () => {
+    const state = Model.PricingState.make({
+      currency: USD,
+      lines: [
+        makeLineWith("line-1", 1000n, { taxCategory: "standard" }),
+        makeLineWith("line-2", 1000n, {
+          taxCategory: "standard",
+          isDiscountable: false,
+        }),
+      ],
+      adjustments: [
+        Model.Adjustment.make({
+          id: "adj-1",
+          label: "Order coupon",
+          amount: makeMoney(200n),
+        }),
+      ],
+      taxLines: [],
+      fees: [],
+      tips: [],
+      rounding: [],
+    });
+
+    const table = Tax.table(
+      [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)])],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(table), state));
+
+    expect(result.taxLines.length).toBe(2);
+    expect(result.taxLines[0]?.base.amount).toBe(800n);
+    expect(result.taxLines[1]?.base.amount).toBe(1000n);
+    expect(Effect.runSync(Ledger.tax(result)).amount).toBe(180n);
   });
 });

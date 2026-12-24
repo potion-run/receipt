@@ -1,11 +1,19 @@
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary is the pinned property-testing API
+import * as Accounting from "@recipt/core/Accounting";
 import * as CashRounding from "@recipt/core/CashRounding";
+import * as Fx from "@recipt/core/Fx";
 import * as Ledger from "@recipt/core/Ledger";
 import * as Model from "@recipt/core/Model";
+import * as PriceList from "@recipt/core/PriceList";
+import * as Refund from "@recipt/core/Refund";
+import * as Shipment from "@recipt/core/Shipment";
 import * as Spec from "@recipt/core/Spec";
 import * as Split from "@recipt/core/Split";
 import * as Tax from "@recipt/core/Tax";
+import * as Tender from "@recipt/core/Tender";
+import * as Trace from "@recipt/core/Trace";
 import { CAD } from "@recipt/money/currencies/CAD";
+import { EUR } from "@recipt/money/currencies/EUR";
 import { GBP } from "@recipt/money/currencies/GBP";
 import { USD } from "@recipt/money/currencies/USD";
 import type { Currency } from "@recipt/money/Currency";
@@ -15,6 +23,7 @@ import * as Mass from "@recipt/units/Mass";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Rational from "effect/Rational";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import * as Ecommerce from "../src/Ecommerce.ts";
@@ -109,9 +118,9 @@ describe("Ecommerce preset", () => {
     expect(receipt.fees.length).toBe(1);
     expect(receipt.fees[0]?.name).toBe("Standard shipping");
     expect(receipt.fees[0]?.amount.amount).toBe(595n);
-    expect(receipt.taxLines.length).toBe(2);
-    expect(receipt.totals.tax.amount).toBe(539n);
-    expect(receipt.totals.grandTotal.amount).toBe(7672n);
+    expect(receipt.taxLines.length).toBe(3);
+    expect(receipt.totals.tax.amount).toBe(588n);
+    expect(receipt.totals.grandTotal.amount).toBe(7721n);
     expect(Effect.runSync(Ledger.assertBalanced(receipt))).toBeUndefined();
     expect(Ecommerce.rule).toBe(Ecommerce.pipeline);
   });
@@ -143,6 +152,187 @@ describe("Ecommerce preset", () => {
     expect(receipt.totals.discounts.amount).toBe(1200n);
     expect(receipt.totals.tax.amount).toBe(1800n);
     expect(receipt.totals.grandTotal.amount).toBe(10800n);
+  });
+
+  it("wires price lists, shipments, trace, and tender settlement", () => {
+    const state = makeState(USD, [
+      Model.LineItem.make({
+        id: "line-1",
+        sku: "TEE",
+        name: "Tee",
+        quantity: Count.each(1),
+        unitPrice: makeMoney(USD, 2499n),
+        modifiers: [],
+        taxCategory: "standard",
+      }),
+    ]);
+
+    const priceList = PriceList.PriceList.make({
+      entries: [
+        PriceList.PriceEntry.make({
+          id: "tee-vip",
+          sku: "TEE",
+          unitPrice: makeMoney(USD, 1999n),
+          channel: "web",
+          customerGroup: "vip",
+        }),
+      ],
+    });
+
+    const rate = Shipment.WeightRate.make({
+      id: "flat",
+      name: "Flat",
+      baseFee: makeMoney(USD, 500n),
+      perKilogram: makeMoney(USD, 200n),
+    });
+
+    const shipment = Shipment.Shipment.make({
+      id: "ship-1",
+      type: "ship",
+      lineIds: ["line-1"],
+      weight: Mass.kg(1),
+      method: "Expedited",
+    });
+
+    const options: Ecommerce.EcommerceOptions = {
+      taxTable: usTax,
+      priceList,
+      priceContext: PriceList.PriceContext.make({ channel: "web", customerGroup: "vip" }),
+      shipments: [shipment],
+      shippingCalculator: Shipment.weightCalculator(rate),
+      freeShippingThreshold: makeMoney(USD, 5000n),
+      freeShippingMode: "post-discount",
+    };
+
+    const traced = Effect.runSync(Ecommerce.checkoutWithTrace(state, options));
+
+    expect(traced.receipt.lines[0]?.unitPrice.amount).toBe(1999n);
+    expect(traced.receipt.fees[0]?.amount.amount).toBe(700n);
+    expect(Array.some(traced.trace, Schema.is(Trace.Skipped))).toBe(true);
+    expect(traced.hints).toEqual(["Add $30.01 more for free shipping"]);
+
+    const giftAmount = makeMoney(USD, 500n);
+    const cardAmount = Effect.runSync(Money.subtract(traced.receipt.totals.grandTotal, giftAmount));
+
+    const tenders: ReadonlyArray<Tender.Tender> = [
+      Tender.GiftCard.make({ id: "gift-1", amount: giftAmount, code: "gift-1" }),
+      Tender.Card.make({ id: "card-1", amount: cardAmount, reference: "auth-1" }),
+    ];
+
+    const settlement = Effect.runSync(Ecommerce.settle(traced.receipt, tenders));
+
+    expect(settlement.amountPaid.amount).toBe(traced.receipt.totals.grandTotal.amount);
+    expect(settlement.balanceDue.amount).toBe(0n);
+    expect(settlement.changeDue.amount).toBe(0n);
+
+    const combined = Effect.runSync(
+      Ecommerce.checkoutWithSettlement(state, {
+        ...options,
+        tenders: [Tender.Card.make({ id: "card-2", amount: makeMoney(USD, 100000n) })],
+      }),
+    );
+
+    expect(combined.settlement.isSettled).toBe(true);
+    expect(combined.trace.length).toBe(traced.trace.length);
+  });
+});
+
+describe("Ecommerce FX end-to-end", () => {
+  it("carries locked FX through checkout, settlement, accounting, and refund policy", () => {
+    const table = Tax.table(
+      [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)])],
+      "standard",
+    );
+
+    const state = makeState(USD, [
+      makeLine("line-1", "Coat", Count.each(1), makeMoney(USD, 10000n), "standard"),
+    ]);
+
+    const rate = Rational.makeUnsafe(9n, 10n);
+
+    const fx = Fx.snapshot({
+      presentmentCurrency: USD,
+      settlementCurrency: EUR,
+      rate,
+      refundPolicy: "original-rate",
+    });
+
+    const spotFx = Fx.snapshot({
+      presentmentCurrency: USD,
+      settlementCurrency: EUR,
+      rate,
+      refundPolicy: "spot-rate",
+    });
+
+    const snapshot = Effect.runSync(Ecommerce.checkout(state, { taxTable: table, fx }));
+
+    expect(snapshot.fx?.rate.numerator).toBe(9n);
+    expect(snapshot.fx?.refundPolicy).toBe("original-rate");
+
+    const traced = Effect.runSync(Ecommerce.checkoutWithTrace(state, { taxTable: table, fx }));
+
+    expect(traced.receipt.fx?.settlementCurrency.code).toBe("EUR");
+    expect(traced.receipt.totals.grandTotal.amount).toBe(11000n);
+
+    const checkout = Effect.runSync(
+      Ecommerce.checkoutWithSettlement(state, {
+        taxTable: table,
+        fx,
+        tenders: [Tender.Card.make({ id: "card-1", amount: makeMoney(EUR, 9900n) })],
+      }),
+    );
+
+    expect(checkout.settlement.currency.code).toBe("EUR");
+    expect(checkout.settlement.totals.grandTotal.amount).toBe(9900n);
+    expect(checkout.settlement.amountPaid.amount).toBe(9900n);
+    expect(checkout.settlement.isSettled).toBe(true);
+
+    const entries = Effect.runSync(
+      Accounting.toJournalEntries(
+        checkout.receipt,
+        checkout.settlement,
+        Accounting.defaultAccounts,
+      ),
+    );
+
+    const debitTotal = Array.reduce(entries, 0n, (sum, entry) => sum + entry.debit.amount);
+    const creditTotal = Array.reduce(entries, 0n, (sum, entry) => sum + entry.credit.amount);
+
+    expect(debitTotal).toBe(creditTotal);
+    expect(
+      Array.some(
+        entries,
+        (entry) =>
+          entry.account === Accounting.defaultAccounts.cardReceivable &&
+          entry.debit.amount === 11000n,
+      ),
+    ).toBe(true);
+    expect(
+      Array.some(
+        entries,
+        (entry) =>
+          entry.account === Accounting.defaultAccounts.revenue && entry.credit.amount === 10000n,
+      ),
+    ).toBe(true);
+    expect(
+      Array.some(
+        entries,
+        (entry) =>
+          entry.account === Accounting.defaultAccounts.taxPayable && entry.credit.amount === 1000n,
+      ),
+    ).toBe(true);
+
+    const refund = Effect.runSync(Refund.partial(checkout.receipt, makeMoney(USD, 5500n)));
+    const originalRefundSettlement = Effect.runSync(Fx.refundToSettlement(fx, refund.amount));
+
+    const spotRefundSettlement = Effect.runSync(
+      Fx.refundToSettlement(spotFx, refund.amount, Rational.makeUnsafe(1n, 1n)),
+    );
+
+    expect(originalRefundSettlement.currency.code).toBe("EUR");
+    expect(originalRefundSettlement.amount).toBe(4950n);
+    expect(spotRefundSettlement.currency.code).toBe("EUR");
+    expect(spotRefundSettlement.amount).toBe(5500n);
   });
 });
 
@@ -194,6 +384,67 @@ describe("RetailPos preset", () => {
     expect(cardReceipt.totals.grandTotal.amount).toBe(1017n);
     expect(RetailPos.rule).toBe(RetailPos.pipeline);
   });
+
+  it("wires price lists, shipments, and traced checkout", () => {
+    const state = makeState(CAD, [
+      Model.LineItem.make({
+        id: "line-1",
+        sku: "BREAD",
+        name: "Bread",
+        quantity: Count.each(1),
+        unitPrice: makeMoney(CAD, 450n),
+        modifiers: [],
+        taxCategory: "standard",
+      }),
+    ]);
+
+    const priceList = PriceList.PriceList.make({
+      entries: [
+        PriceList.PriceEntry.make({
+          id: "bread-store",
+          sku: "BREAD",
+          unitPrice: makeMoney(CAD, 399n),
+          channel: "store",
+        }),
+      ],
+    });
+
+    const rate = Shipment.WeightRate.make({
+      id: "flat",
+      name: "Flat",
+      baseFee: makeMoney(CAD, 100n),
+      perKilogram: makeMoney(CAD, 0n),
+    });
+
+    const shipment = Shipment.Shipment.make({
+      id: "ship-1",
+      type: "ship",
+      lineIds: ["line-1"],
+      weight: Mass.kg(1),
+    });
+
+    const table = Tax.table(
+      [Tax.category("standard", [Tax.exclusiveRate("gst", "GST", 0.05)])],
+      "standard",
+    );
+
+    const traced = Effect.runSync(
+      RetailPos.checkoutWithTrace(state, {
+        taxTable: table,
+        priceList,
+        priceContext: PriceList.PriceContext.make({ channel: "store" }),
+        shipments: [shipment],
+        shippingCalculator: Shipment.weightCalculator(rate),
+      }),
+    );
+
+    expect(traced.receipt.lines[0]?.unitPrice.amount).toBe(399n);
+    expect(traced.receipt.fees[0]?.amount.amount).toBe(100n);
+    expect(traced.receipt.totals.tax.amount).toBe(25n);
+    expect(traced.receipt.totals.grandTotal.amount).toBe(524n);
+    expect(Array.some(traced.trace, (entry) => entry.ruleId === "price-list")).toBe(true);
+    expect(Array.some(traced.trace, (entry) => entry.ruleId === "shipping")).toBe(true);
+  });
 });
 
 describe("RestaurantPos preset", () => {
@@ -233,16 +484,16 @@ describe("RestaurantPos preset", () => {
     expect(receipt.totals.fees.amount).toBe(420n);
     expect(receipt.fees[0]?.name).toBe("Service charge");
     expect(receipt.fees[0]?.isTaxable).toBe(true);
-    expect(receipt.totals.tax.amount).toBe(546n);
-    expect(receipt.totals.tip.amount).toBe(775n);
-    expect(receipt.totals.grandTotal.amount).toBe(5941n);
+    expect(receipt.totals.tax.amount).toBe(601n);
+    expect(receipt.totals.tip.amount).toBe(783n);
+    expect(receipt.totals.grandTotal.amount).toBe(6004n);
 
     const cashReceipt = Effect.runSync(
       RestaurantPos.checkout(state, { ...options, tender: "cash" }),
     );
 
-    expect(cashReceipt.totals.rounding.amount).toBe(-1n);
-    expect(cashReceipt.totals.grandTotal.amount).toBe(5940n);
+    expect(cashReceipt.totals.rounding.amount).toBe(1n);
+    expect(cashReceipt.totals.grandTotal.amount).toBe(6005n);
 
     const groups: ReadonlyArray<Split.SplitGroup> = [
       Split.groupWithShares("seat-1", [
@@ -282,6 +533,62 @@ describe("RestaurantPos preset", () => {
     expect(receipt.totals.tax.amount).toBe(650n);
     expect(receipt.totals.tip.amount).toBe(750n);
     expect(receipt.totals.grandTotal.amount).toBe(6400n);
+  });
+
+  it("wires price lists, trace, and typed tender settlement", () => {
+    const state = makeState(CAD, [
+      Model.LineItem.make({
+        id: "line-1",
+        sku: "WINE",
+        name: "Wine",
+        quantity: Count.each(1),
+        unitPrice: makeMoney(CAD, 1500n),
+        modifiers: [],
+        taxCategory: "standard",
+      }),
+    ]);
+
+    const priceList = PriceList.PriceList.make({
+      entries: [
+        PriceList.PriceEntry.make({
+          id: "wine-dine-in",
+          sku: "WINE",
+          unitPrice: makeMoney(CAD, 1350n),
+          channel: "dine-in",
+        }),
+      ],
+    });
+
+    const table = Tax.table(
+      [Tax.category("standard", [Tax.exclusiveRate("hst", "HST", 0.13)])],
+      "standard",
+    );
+
+    const options: RestaurantPos.RestaurantPosOptions = {
+      taxTable: table,
+      priceList,
+      priceContext: PriceList.PriceContext.make({ channel: "dine-in" }),
+      tipPercent: 10,
+      tipBase: "pre-tax",
+    };
+
+    const traced = Effect.runSync(RestaurantPos.checkoutWithTrace(state, options));
+
+    expect(traced.receipt.lines[0]?.unitPrice.amount).toBe(1350n);
+    expect(traced.trace[0]?.ruleId).toBe("price-list");
+    expect(traced.trace[0]?._tag).toBe("Applied");
+
+    const settlement = Effect.runSync(
+      RestaurantPos.settle(traced.receipt, [
+        Tender.Card.make({
+          id: "card-1",
+          amount: traced.receipt.totals.grandTotal,
+          reference: "auth-1",
+        }),
+      ]),
+    );
+
+    expect(settlement.isSettled).toBe(true);
   });
 });
 

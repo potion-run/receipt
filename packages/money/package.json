@@ -12,7 +12,8 @@
     "./Rounding": "./src/Rounding.ts",
     "./Allocate": "./src/Allocate.ts",
     "./Convert": "./src/Convert.ts",
-    "./currencies/*": "./src/currencies/*.ts"
+    "./currencies/*": "./src/currencies/*.ts",
+    "./Format": "./src/Format.ts"
   },
   "dependencies": {
     "effect": "catalog:"

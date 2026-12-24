@@ -23,6 +23,8 @@ const appendTip = (state: Model.PricingState, tip: Model.TipLine): Model.Pricing
     fees: state.fees,
     tips: [...state.tips, tip],
     rounding: state.rounding,
+    taxExemption: state.taxExemption,
+    taxAudit: state.taxAudit,
   });
 
 const normalizeAmount = (

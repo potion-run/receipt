@@ -1,16 +1,22 @@
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Rational is pinned by the workspace catalog for exact pricing arithmetic
 import * as Ledger from "@recipt/core/Ledger";
 import * as Model from "@recipt/core/Model";
+import * as PriceList from "@recipt/core/PriceList";
+import * as Shipment from "@recipt/core/Shipment";
 import * as Spec from "@recipt/core/Spec";
 import * as Tax from "@recipt/core/Tax";
+import * as Tender from "@recipt/core/Tender";
 import { USD } from "@recipt/money/currencies/USD";
 import type { InvalidAmountError } from "@recipt/money/Error";
 import * as Money from "@recipt/money/Money";
 import * as Ecommerce from "@recipt/presets/Ecommerce";
 import * as Count from "@recipt/units/Count";
+import * as Length from "@recipt/units/Length";
+import * as Mass from "@recipt/units/Mass";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Rational from "effect/Rational";
 
 const formatMoney = (money: Money.Money<string>): Effect.Effect<string, InvalidAmountError> =>
@@ -22,7 +28,33 @@ const formatQuantity = (line: Model.LineItem): string =>
 const program = Effect.gen(function* () {
   const teePrice = yield* Money.fromMinorUnits(USD, 2499n);
   const mugPrice = yield* Money.fromMinorUnits(USD, 1200n);
+  const mugVipPrice = yield* Money.fromMinorUnits(USD, 1050n);
   const capPrice = yield* Money.fromMinorUnits(USD, 1800n);
+  const shippingBase = yield* Money.fromMinorUnits(USD, 500n);
+  const shippingPerKilogram = yield* Money.fromMinorUnits(USD, 200n);
+  const freeShippingThreshold = yield* Money.fromMinorUnits(USD, 10000n);
+  const giftCardAmount = yield* Money.fromMinorUnits(USD, 2000n);
+
+  const priceList = PriceList.PriceList.make({
+    id: "web-vip",
+    entries: [
+      PriceList.PriceEntry.make({
+        id: "mug-web",
+        sku: "MUG",
+        unitPrice: mugPrice,
+        priority: 0,
+        channel: "web",
+      }),
+      PriceList.PriceEntry.make({
+        id: "mug-vip",
+        sku: "MUG",
+        unitPrice: mugVipPrice,
+        priority: 10,
+        channel: "web",
+        customerGroup: "vip",
+      }),
+    ],
+  });
 
   const state = Model.PricingState.make({
     currency: USD,
@@ -67,8 +99,33 @@ const program = Effect.gen(function* () {
     "standard",
   );
 
+  const shippingRate = Shipment.VolumetricRate.make({
+    id: "standard-parcel",
+    name: "Standard parcel",
+    baseFee: shippingBase,
+    perKilogram: shippingPerKilogram,
+    divisor: 5000,
+  });
+
+  const parcel = Shipment.Shipment.make({
+    id: "parcel-1",
+    type: "ship",
+    lineIds: ["line-1", "line-2", "line-3"],
+    weight: Mass.kg(1.4),
+    dimensions: Shipment.ShipmentDimensions.make({
+      length: Length.cm(35),
+      width: Length.cm(25),
+      height: Length.cm(10),
+    }),
+    method: "Standard shipping",
+    isTaxable: true,
+  });
+
   const options: Ecommerce.EcommerceOptions = {
     taxTable,
+    priceList,
+    priceContext: PriceList.PriceContext.make({ channel: "web", customerGroup: "vip" }),
+    priceStrategy: "priority",
     discounts: [
       Spec.DiscountPercentSpec.make({
         id: "welcome",
@@ -85,20 +142,33 @@ const program = Effect.gen(function* () {
         sku: "MUG",
       }),
     ],
-    fees: [
-      Spec.FeeFixedSpec.make({
-        id: "shipping",
-        name: "Standard shipping",
-        amount: "5.95",
-        isTaxable: true,
-        isDiscountable: false,
-      }),
-    ],
+    shipments: [parcel],
+    shippingCalculator: Shipment.volumetricWeightRate(shippingRate),
+    freeShippingThreshold,
+    freeShippingMode: "post-discount",
   };
 
-  const receipt = yield* Ecommerce.checkout(state, options);
+  const traced = yield* Ecommerce.checkoutWithTrace(state, options);
+  const receipt = traced.receipt;
 
   yield* Ledger.assertBalanced(receipt);
+
+  const cardAmount = yield* Money.subtract(receipt.totals.grandTotal, giftCardAmount);
+
+  const tenders: ReadonlyArray<Tender.Tender> = [
+    Tender.GiftCard.make({
+      id: "gift-1",
+      amount: giftCardAmount,
+      code: "RECIPT-GIFT",
+    }),
+    Tender.Card.make({
+      id: "card-1",
+      amount: cardAmount,
+      reference: "auth-1042",
+    }),
+  ];
+
+  const settlement = yield* Ecommerce.settle(receipt, tenders);
 
   const lineRows = yield* Effect.forEach(
     receipt.lines,
@@ -146,11 +216,30 @@ const program = Effect.gen(function* () {
     { concurrency: 1 },
   );
 
+  const traceRows = Array.map(traced.trace, (entry) => {
+    if (Predicate.isTagged(entry, "Skipped")) {
+      return `  skipped/${entry.ruleId}: ${entry.reason}`;
+    }
+
+    if (Predicate.isTagged(entry, "LostCompetition")) {
+      return `  lost/${entry.ruleId} -> ${entry.winnerId}`;
+    }
+
+    return `  applied/${entry.ruleId}`;
+  });
+
+  const hintRows = Array.map(traced.hints, (hint) => `  hint: ${hint}`);
+
   const grossText = yield* formatMoney(receipt.totals.gross);
   const discountsText = yield* formatMoney(receipt.totals.discounts);
   const feesText = yield* formatMoney(receipt.totals.fees);
   const taxText = yield* formatMoney(receipt.totals.tax);
   const totalText = yield* formatMoney(receipt.totals.grandTotal);
+  const giftCardText = yield* formatMoney(giftCardAmount);
+  const cardText = yield* formatMoney(cardAmount);
+  const paidText = yield* formatMoney(settlement.amountPaid);
+  const changeText = yield* formatMoney(settlement.changeDue);
+  const balanceText = yield* formatMoney(settlement.balanceDue);
 
   const rows = Array.appendAll(
     [
@@ -166,6 +255,15 @@ const program = Effect.gen(function* () {
       `Fees:      +${feesText}`,
       `Tax:       +${taxText}`,
       `Total:      ${totalText}`,
+      "-------------------------",
+      "Rule trace:",
+      ...traceRows,
+      ...hintRows,
+      "-------------------------",
+      `Tenders:    gift card ${giftCardText} + card ${cardText}`,
+      `Paid:       ${paidText}`,
+      `Change:     ${changeText}`,
+      `Balance:    ${balanceText}`,
     ],
     [`Items: ${receipt.lines.length}, adjustments: ${receipt.adjustments.length}`],
   );

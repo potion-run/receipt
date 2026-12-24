@@ -37,3 +37,26 @@
 - [x] `CheckStore` / `CartStore` / `ReceiptStore` `Context.Service` ports + in-memory test layers.
 - [x] Reference `effect/sql` (SQLite/Postgres) and `effect/persistence` (`PersistedCache`) adapters.
 - [x] Evaluate `leostera/spock` (`spock trace`) if event-sourced trace conformance is needed.
+
+## Milestone 6 — Line Metadata, Price Lists, Bundles & Deposits (`@recipt/core`)
+- [x] Extend `LineItem` with optional `tags`, `seat`, `course`, `isDiscountable`, and `isTaxExempt` (respecting opt-out flags in `Discount` and `Tax`).
+- [x] `PriceList` resolution: customer-group/B2B, channel (`web`, `dine-in`, `delivery`), and `effect/DateTime` time-windowed prices with lowest-price and priority strategies.
+- [x] `Bundle` / meal combos: fixed-price bundles allocated pro-rata across component items for mixed tax categories and partial returns.
+- [x] `Deposit`: per-unit bottle/container/eco deposits (non-discountable, configurable taxability, refundable).
+
+## Milestone 7 — Explainability, Rule Trace & Receipt Diff (`@recipt/core`)
+- [x] Structured `RuleTrace` and `EligibilityResult` capturing applied rules, skipped rules with rejection reasons, and near-miss upsell hints (e.g., `"Add $8.50 more for free shipping"`).
+- [x] `Receipt.diff(before, after)` for live cart updates, kitchen chits, and POS audit logs.
+
+## Milestone 8 — Multi-Tender Settlement, Loyalty & Multi-Shipment Shipping (`@recipt/core`)
+- [x] `Tender` model (Cash, Card, GiftCard, StoreCredit, LoyaltyPoints) applied post-tax without reducing taxable revenue; multi-tender settlement, exact `changeDue`, and cash rounding scoped only to cash tenders.
+- [x] Loyalty point earn/burn equations (`Money` per `Point` via `@recipt/units`) and refund clawback.
+- [x] `Shipment` & shipping calculators using `@recipt/units` (`Mass`, volumetric `Length`), free-shipping thresholds, shipping discounts, and mixed fulfillment (shipped + pickup + digital).
+- [x] Extend `tla-ts` formal model (`packages/core/formal/check-lifecycle.model.ts`) for multi-tender, gift-card, and cash-rounding invariants.
+
+## Milestone 9 — Global Tax, Presentment FX, Double-Entry Accounting & Hardening
+- [x] `@recipt/money/Format`: locale-aware `Intl.NumberFormat` formatting respecting currency exponent/scale and non-decimal bases.
+- [x] Tax exemptions (certificates/reasons on `ReceiptSnapshot`), reverse-charge VAT, and tax-inclusive shelf-price locking.
+- [x] Presentment vs. settlement FX snapshots in `ReceiptSnapshot` with explicit refund FX policy (original vs. spot rate).
+- [x] `Ledger.toJournalEntries`: balanced double-entry accounting projection (`sum(debits) === sum(credits)`).
+- [x] Automated tree-shaking verification gate in CI + updated `@recipt/presets` and `examples/`.

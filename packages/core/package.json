@@ -13,13 +13,23 @@
     "./Pipeline": "./src/Pipeline.ts",
     "./Discount": "./src/Discount.ts",
     "./Fee": "./src/Fee.ts",
+    "./Fx": "./src/Fx.ts",
     "./Tip": "./src/Tip.ts",
     "./Spec": "./src/Spec.ts",
     "./Service": "./src/Service.ts",
+    "./Shipment": "./src/Shipment.ts",
     "./Tax": "./src/Tax.ts",
     "./Split": "./src/Split.ts",
     "./Refund": "./src/Refund.ts",
-    "./CashRounding": "./src/CashRounding.ts"
+    "./CashRounding": "./src/CashRounding.ts",
+    "./PriceList": "./src/PriceList.ts",
+    "./Bundle": "./src/Bundle.ts",
+    "./Deposit": "./src/Deposit.ts",
+    "./Diff": "./src/Diff.ts",
+    "./Trace": "./src/Trace.ts",
+    "./Loyalty": "./src/Loyalty.ts",
+    "./Tender": "./src/Tender.ts",
+    "./Accounting": "./src/Accounting.ts"
   },
   "scripts": {
     "formal:check": "tla formal/check-lifecycle.model.ts -noTE"

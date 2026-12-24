@@ -19,6 +19,8 @@ const appendFee = (state: Model.PricingState, fee: Model.FeeLine): Model.Pricing
     fees: [...state.fees, fee],
     tips: state.tips,
     rounding: state.rounding,
+    taxExemption: state.taxExemption,
+    taxAudit: state.taxAudit,
   });
 
 const normalizeAmount = (

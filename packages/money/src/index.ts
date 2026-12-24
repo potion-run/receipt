@@ -8,6 +8,8 @@ export * as Currency from "./Currency.ts";
 
 export * as Error from "./Error.ts";
 
+export * as Format from "./Format.ts";
+
 export * as Money from "./Money.ts";
 
 export * as Rounding from "./Rounding.ts";

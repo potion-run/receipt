@@ -113,6 +113,8 @@ export const apply = (
       fees: state.fees,
       tips: state.tips,
       rounding: [...state.rounding, Model.RoundingLine.make({ id, amount: result.adjustment })],
+      taxExemption: state.taxExemption,
+      taxAudit: state.taxAudit,
     });
   });
 
