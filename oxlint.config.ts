@@ -54,6 +54,7 @@ export default defineConfig({
     { name: "ai-guard", specifier: "./tools/oxlint/anti-slop/plugins/ai-guard.ts" },
     { name: "effect", specifier: "./tools/oxlint/anti-slop/plugins/effect.ts" },
     { name: "enfect", specifier: "./tools/oxlint/anti-slop/plugins/enfect.ts" },
+    { name: "recipt", specifier: "./tools/oxlint/recipt/index.ts" },
   ],
   rules: {
     ...Record.fromEntries(Array.map(effectTsgoRules, (rule): [string, "error"] => [rule, "error"])),
@@ -178,8 +179,128 @@ export default defineConfig({
     "enfect/prefer-duration-constructors": "error",
     "enfect/avoid-mutable-state": "error",
     "enfect/prefer-option-over-null": "error",
+
+    // Effect repo conventions & tree-shaking hygiene.
+    "typescript/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
+    "typescript/no-import-type-side-effects": "error",
+    "typescript/array-type": ["error", { default: "generic", readonly: "generic" }],
+    "import/no-duplicates": "error",
+    "import/no-self-import": "error",
+    "import/no-empty-named-blocks": "error",
+    "import/no-cycle": "error",
+    "unicorn/prefer-array-flat-map": "error",
   },
   overrides: [
+    {
+      files: ["packages/**", "examples/**"],
+      rules: {
+        "recipt/no-comments": "error",
+      },
+    },
+    {
+      files: ["packages/*/src/**"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                regex: "^effect$",
+                message:
+                  "Import from tree-shakeable subpaths (e.g. 'effect/Effect', 'effect/Schema') instead of the root 'effect' barrel.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ["packages/money/src/**"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                regex: "^effect$",
+                message:
+                  "Import from tree-shakeable subpaths (e.g. 'effect/BigDecimal', 'effect/Schema') instead of the root 'effect' barrel.",
+              },
+              {
+                regex: "^(@recipt/(units|core|presets|persistence)|effect/(sql|persistence))(/|$)",
+                message:
+                  "@recipt/money is a leaf package and must not depend on higher layers or persistence.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ["packages/units/src/**"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                regex: "^effect$",
+                message:
+                  "Import from tree-shakeable subpaths (e.g. 'effect/Rational') instead of the root 'effect' barrel.",
+              },
+              {
+                regex: "^(@recipt/(core|presets|persistence)|effect/(sql|persistence))(/|$)",
+                message:
+                  "@recipt/units must only depend on effect and @recipt/money, never higher layers or persistence.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ["packages/core/src/**"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                regex: "^effect$",
+                message:
+                  "Import from tree-shakeable subpaths (e.g. 'effect/Effect') instead of the root 'effect' barrel.",
+              },
+              {
+                regex: "^(@recipt/(presets|persistence)|effect/(sql|persistence))(/|$)",
+                message:
+                  "@recipt/core must stay pure and storage-agnostic; never import presets or persistence/sql.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ["packages/presets/src/**"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                regex: "^effect$",
+                message:
+                  "Import from tree-shakeable subpaths (e.g. 'effect/Effect') instead of the root 'effect' barrel.",
+              },
+              {
+                regex: "^(@recipt/persistence|effect/(sql|persistence))(/|$)",
+                message: "@recipt/presets must remain storage-agnostic.",
+              },
+            ],
+          },
+        ],
+      },
+    },
     {
       // The shared test override, merged across anti-slop-effect, cevr and enfect.
       files: ["**/*.test.*", "**/*.spec.*", "**/test/**", "**/tests/**", "**/__tests__/**"],

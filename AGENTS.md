@@ -1,27 +1,43 @@
 # recipt
 
-A pnpm monorepo built on Effect. Workspace packages live under `packages/` and examples under
-`examples/`.
+A pnpm monorepo built on Effect v4 (`effect` catalog pin) for composable pricing and commerce equations.
 
-## Tooling
+## Layout & Boundaries
+
+- `packages/money` (`@recipt/money`) — Effect-native Dinero.js port (`Money`, `Currency`, `allocate`, rounding, FX). Leaf package.
+- `packages/units` (`@recipt/units`) — Exact commerce `Quantity` & `Rate` (`per`/`at`, `effect/Rational`). Depends only on `effect` and `@recipt/money`.
+- `packages/core` (`@recipt/core`) — Pricing models, rules, pipelines, tax/discount/fee primitives, immutable `ReceiptSnapshot`. Pure & storage-agnostic.
+- `packages/presets` (`@recipt/presets`) — E-commerce, Retail POS, and Restaurant POS pipelines built solely from `@recipt/core`.
+- `packages/persistence` (`@recipt/persistence`) — Optional store ports & adapters (deferred).
+- `examples/*` — Runnable usage examples.
+
+## Docs
+
+- `VISION.md` — Core principles.
+- `docs/research.md` — Prior art, design decisions, formal verification & DB boundary patterns.
+- `ROADMAP.md` — Milestone overview.
+- `docs/implementation-plan.md` — Subagent-ready task breakdown and acceptance criteria.
+
+## Coding Rules (Enforced by Linter)
+
+- **No comments** in `packages/**` and `examples/**` (`recipt/no-comments`); only `/*#__PURE__*/` and `SAFETY:` are permitted.
+- **Subpath imports only** from `effect/*` in `packages/*/src/**` (never `import ... from "effect"`).
+- **Effect v4 idioms**: `Context.Service` / `Context.Reference`, `Schema.Class` / `Schema.TaggedError`, `Effect.fn` / `Effect.fnUntraced`, `dual`, `Equal`/`Hash`/`Pipeable`/`Inspectable`, generic `Array<T>` / `ReadonlyArray<T>`.
+- **Tree-shakeable**: every package sets `"sideEffects": false` and explicit `"exports"` subpaths.
+- **Property tests**: test algebraic & accounting invariants with `effect/Arbitrary` (`Arbitrary.schema`, `Arbitrary.checkEffect`).
+
+## Tooling & Gates
 
 - `pnpm format` / `pnpm format:check` — oxfmt
-- `pnpm lint` / `pnpm lint:fix` — oxlint with the vendored anti-slop plugins, run through
-  `effect-tsgo --tsrs-lint`
 - `pnpm typecheck` — tsrs
-- `pnpm integrity` — anti-slop's repository integrity checks
+- `pnpm lint` / `pnpm lint:fix` — oxlint (`effect-tsgo --tsrs-lint`) with anti-slop, Effect, boundary, and `recipt/no-comments` rules
+- `pnpm integrity` — repository integrity checks
 
-`pnpm-workspace.yaml` holds the single catalog for dependency versions; workspace packages declare
-`catalog:` instead of a version.
+`pnpm-workspace.yaml` holds the single dependency catalog; workspace packages use `catalog:`.
 
-## Agent sources
+## Agent Sources
 
-Source mirrors live under `.agent_sources/github.com/<owner>/<repo>`, each a shallow clone with an
-`.agent-source.json` record beside it. Run `pnpm vendor:agent-sources` to populate them and pass
-`--refresh` to re-clone at the current pins. The mirrors are reference-only, never dependencies, and
-are ignored by git, typecheck, lint and format.
+Reference-only shallow clones live under `.agent_sources/github.com/<owner>/<repo>` (populate with `pnpm vendor:agent-sources`):
 
-Only two sources are mirrored:
-
-- `Effect-TS/effect` at the `effect` catalog pin — read `packages/effect/src/` and its `AGENTS.md`.
-- `dinerojs/dinero.js` at `v2.0.2` — reference for money, rounding and allocation semantics.
+- `Effect-TS/effect` — Effect v4 source (`packages/effect/src/`, `LLMS.md`, `packages/tools/oxc/oxlintrc.json`).
+- `dinerojs/dinero.js` (`v2.0.2`) — Money, scale, rounding, and allocation semantics.
