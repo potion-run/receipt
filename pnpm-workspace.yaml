@@ -6,6 +6,7 @@ packages:
 # different line pins it locally and says why. The anti-slop-tested versions
 # are pinned exactly so the vendored plugins, Oxlint and tsrs stay one API.
 catalog:
+  "@effect/sql-sqlite-node": "4.2.1"
   "@effect/tsgo": "0.74.4"
   "@enfect/oxlint": "0.10.1"
   "@interfere/landmines": "0.1.0"
@@ -17,5 +18,7 @@ catalog:
   oxfmt: "^0.84.0"
   oxlint: "1.96.0"
   oxlint-plugin-effect: "0.32.4"
+  tla-ts: "0.0.24"
   tsrs: "7.1.0-beta.tsrs8"
   typescript: "^7.1.2"
+  vitest: "^5.1.2"

@@ -1,0 +1,413 @@
+import { EUR } from "@recipt/money/currencies/EUR";
+import { GBP } from "@recipt/money/currencies/GBP";
+import { USD } from "@recipt/money/currencies/USD";
+import type { Currency } from "@recipt/money/Currency";
+import * as Money from "@recipt/money/Money";
+import * as Count from "@recipt/units/Count";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { describe, expect, it } from "vitest";
+import * as Ledger from "../src/Ledger.ts";
+import * as Model from "../src/Model.ts";
+import * as Pipeline from "../src/Pipeline.ts";
+import * as Service from "../src/Service.ts";
+import * as Tax from "../src/Tax.ts";
+
+const makeMoney = (currency: Currency, amount: bigint): Money.Money<string> =>
+  Effect.runSync(Money.make(currency, amount, 2));
+
+const makeLine = (
+  id: string,
+  name: string,
+  unitPrice: Money.Money<string>,
+  taxCategory?: string,
+): Model.LineItem =>
+  taxCategory === undefined
+    ? Model.LineItem.make({
+        id,
+        name,
+        quantity: Count.each(1),
+        unitPrice,
+        modifiers: [],
+      })
+    : Model.LineItem.make({
+        id,
+        name,
+        quantity: Count.each(1),
+        unitPrice,
+        modifiers: [],
+        taxCategory,
+      });
+
+const makeAdjustment = (
+  id: string,
+  label: string,
+  amount: Money.Money<string>,
+  lineId?: string,
+): Model.Adjustment =>
+  lineId === undefined
+    ? Model.Adjustment.make({ id, label, amount })
+    : Model.Adjustment.make({ id, label, amount, lineId });
+
+const makeState = (
+  currency: Currency,
+  lines: ReadonlyArray<Model.LineItem>,
+  adjustments: ReadonlyArray<Model.Adjustment> = [],
+): Model.PricingState =>
+  Model.PricingState.make({
+    currency,
+    lines,
+    adjustments,
+    taxLines: [],
+    fees: [],
+    tips: [],
+    rounding: [],
+  });
+
+describe("US sales tax (exclusive)", () => {
+  it("adds exclusive sales tax on top of the taxable base", () => {
+    const state = makeState(USD, [
+      makeLine("line-1", "Coffee", makeMoney(USD, 10000n), "standard"),
+    ]);
+
+    const taxTable = Tax.table(
+      [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.0825)])],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(taxTable), state));
+    const taxLine = result.taxLines[0];
+
+    expect(result.taxLines.length).toBe(1);
+    expect(taxLine?.base.amount).toBe(10000n);
+    expect(taxLine?.amount.amount).toBe(825n);
+    expect(taxLine?.rate).toBe(0.0825);
+    expect(taxLine?.included).toBe(false);
+
+    const totals = Effect.runSync(Ledger.totals(result));
+
+    expect(totals.tax.amount).toBe(825n);
+    expect(totals.grandTotal.amount).toBe(10825n);
+  });
+
+  it("computes exclusive tax directly with taxExclusive", () => {
+    const base = makeMoney(USD, 20000n);
+    const tax = Effect.runSync(Tax.taxExclusive(base, 0.0825));
+
+    expect(tax.amount).toBe(1650n);
+  });
+});
+
+describe("EU and UK VAT (inclusive)", () => {
+  it("extracts UK 20% VAT from a tax-inclusive price", () => {
+    const state = makeState(GBP, [makeLine("line-1", "Tea", makeMoney(GBP, 12000n), "standard")]);
+
+    const taxTable = Tax.table(
+      [Tax.category("standard", [Tax.inclusiveRate("vat", "VAT", 0.2)])],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(taxTable), state));
+    const taxLine = result.taxLines[0];
+
+    expect(taxLine?.base.amount).toBe(10000n);
+    expect(taxLine?.amount.amount).toBe(2000n);
+    expect(taxLine?.included).toBe(true);
+
+    const totals = Effect.runSync(Ledger.totals(result));
+
+    expect(totals.tax.amount).toBe(2000n);
+    expect(totals.grandTotal.amount).toBe(12000n);
+  });
+
+  it("extracts EU 19% VAT from a tax-inclusive price", () => {
+    const state = makeState(EUR, [makeLine("line-1", "Bread", makeMoney(EUR, 11900n), "standard")]);
+
+    const taxTable = Tax.table(
+      [Tax.category("standard", [Tax.inclusiveRate("vat", "VAT", 0.19)])],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(taxTable), state));
+
+    expect(result.taxLines[0]?.base.amount).toBe(10000n);
+    expect(result.taxLines[0]?.amount.amount).toBe(1900n);
+    expect(Effect.runSync(Ledger.grandTotal(result)).amount).toBe(11900n);
+  });
+
+  it("splits inclusive tax into net and tax directly with taxInclusive", () => {
+    const breakdown = Effect.runSync(Tax.taxInclusive(makeMoney(GBP, 12000n), 0.2));
+
+    expect(breakdown.net.amount).toBe(10000n);
+    expect(breakdown.tax.amount).toBe(2000n);
+  });
+});
+
+describe("tax-inclusive discounts", () => {
+  it("backs out VAT from a discounted tax-inclusive line", () => {
+    const state = makeState(
+      GBP,
+      [makeLine("line-1", "Coat", makeMoney(GBP, 12000n), "standard")],
+      [makeAdjustment("adj-1", "Promotion", makeMoney(GBP, 1200n), "line-1")],
+    );
+
+    const taxTable = Tax.table(
+      [Tax.category("standard", [Tax.inclusiveRate("vat", "VAT", 0.2)])],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(taxTable), state));
+    const taxLine = result.taxLines[0];
+
+    expect(taxLine?.base.amount).toBe(9000n);
+    expect(taxLine?.amount.amount).toBe(1800n);
+    expect(taxLine?.included).toBe(true);
+
+    const totals = Effect.runSync(Ledger.totals(result));
+
+    expect(totals.discounts.amount).toBe(1200n);
+    expect(totals.tax.amount).toBe(1800n);
+    expect(totals.grandTotal.amount).toBe(10800n);
+  });
+
+  it("allocates an order-level discount before backing out inclusive VAT", () => {
+    const state = makeState(
+      GBP,
+      [
+        makeLine("line-1", "Coat", makeMoney(GBP, 12000n), "standard"),
+        makeLine("line-2", "Scarf", makeMoney(GBP, 12000n), "standard"),
+      ],
+      [makeAdjustment("adj-1", "Order promotion", makeMoney(GBP, 2400n))],
+    );
+
+    const taxTable = Tax.table(
+      [Tax.category("standard", [Tax.inclusiveRate("vat", "VAT", 0.2)])],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(taxTable), state));
+    const taxTotal = Effect.runSync(Ledger.tax(result));
+    const grandTotal = Effect.runSync(Ledger.grandTotal(result));
+
+    expect(result.taxLines.length).toBe(2);
+    expect(taxTotal.amount).toBe(3600n);
+    expect(grandTotal.amount).toBe(21600n);
+  });
+});
+
+describe("per-line tax categories", () => {
+  it("applies different inclusive rates per line category", () => {
+    const state = makeState(GBP, [
+      makeLine("line-1", "Electronics", makeMoney(GBP, 12000n), "standard"),
+      makeLine("line-2", "Energy drink", makeMoney(GBP, 10500n), "reduced"),
+      makeLine("line-3", "Book", makeMoney(GBP, 5000n), "zero"),
+    ]);
+
+    const taxTable = Tax.table(
+      [
+        Tax.category("standard", [Tax.inclusiveRate("vat-standard", "VAT", 0.2)]),
+        Tax.category("reduced", [Tax.inclusiveRate("vat-reduced", "VAT", 0.05)]),
+        Tax.category("zero", []),
+      ],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(taxTable), state));
+    const totals = Effect.runSync(Ledger.totals(result));
+
+    expect(result.taxLines.length).toBe(2);
+    expect(result.taxLines[0]?.id).toBe("line-1:vat-standard");
+    expect(result.taxLines[0]?.amount.amount).toBe(2000n);
+    expect(result.taxLines[1]?.id).toBe("line-2:vat-reduced");
+    expect(result.taxLines[1]?.amount.amount).toBe(500n);
+    expect(totals.tax.amount).toBe(2500n);
+    expect(totals.grandTotal.amount).toBe(27500n);
+  });
+
+  it("falls back to the default category and applies exclusive category rates", () => {
+    const state = makeState(USD, [
+      makeLine("line-1", "Gadget", makeMoney(USD, 10000n), "standard"),
+      makeLine("line-2", "Snack", makeMoney(USD, 10000n), "reduced"),
+      makeLine("line-3", "Unknown", makeMoney(USD, 10000n)),
+    ]);
+
+    const taxTable = Tax.table(
+      [
+        Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)]),
+        Tax.category("reduced", [Tax.exclusiveRate("food-tax", "Food tax", 0.05)]),
+      ],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(taxTable), state));
+
+    expect(result.taxLines.length).toBe(3);
+    expect(result.taxLines[0]?.amount.amount).toBe(1000n);
+    expect(result.taxLines[1]?.amount.amount).toBe(500n);
+    expect(result.taxLines[2]?.amount.amount).toBe(1000n);
+    expect(Effect.runSync(Ledger.tax(result)).amount).toBe(2500n);
+  });
+});
+
+describe("compound and cascading taxes", () => {
+  it("applies compound tax on the base plus prior taxes", () => {
+    const state = makeState(USD, [
+      makeLine("line-1", "Service", makeMoney(USD, 10000n), "standard"),
+    ]);
+
+    const taxTable = Tax.table(
+      [
+        Tax.category("standard", [
+          Tax.exclusiveRate("gst", "GST", 0.05),
+          Tax.exclusiveRate("pst", "PST", 0.07, true),
+        ]),
+      ],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(taxTable), state));
+
+    expect(result.taxLines.length).toBe(2);
+    expect(result.taxLines[0]?.base.amount).toBe(10000n);
+    expect(result.taxLines[0]?.amount.amount).toBe(500n);
+    expect(result.taxLines[1]?.base.amount).toBe(10500n);
+    expect(result.taxLines[1]?.amount.amount).toBe(735n);
+    expect(Effect.runSync(Ledger.tax(result)).amount).toBe(1235n);
+    expect(Effect.runSync(Ledger.grandTotal(result)).amount).toBe(11235n);
+  });
+
+  it("keeps non-compound taxes on the original base", () => {
+    const state = makeState(USD, [
+      makeLine("line-1", "Service", makeMoney(USD, 10000n), "standard"),
+    ]);
+
+    const taxTable = Tax.table(
+      [
+        Tax.category("standard", [
+          Tax.exclusiveRate("gst", "GST", 0.05),
+          Tax.exclusiveRate("pst", "PST", 0.07),
+        ]),
+      ],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(taxTable), state));
+
+    expect(result.taxLines[0]?.base.amount).toBe(10000n);
+    expect(result.taxLines[0]?.amount.amount).toBe(500n);
+    expect(result.taxLines[1]?.base.amount).toBe(10000n);
+    expect(result.taxLines[1]?.amount.amount).toBe(700n);
+    expect(Effect.runSync(Ledger.grandTotal(result)).amount).toBe(11200n);
+  });
+
+  it("cascades three compound tax tiers", () => {
+    const state = makeState(USD, [
+      makeLine("line-1", "Service", makeMoney(USD, 10000n), "standard"),
+    ]);
+
+    const taxTable = Tax.table(
+      [
+        Tax.category("standard", [
+          Tax.exclusiveRate("tier-a", "Tier A", 0.1),
+          Tax.exclusiveRate("tier-b", "Tier B", 0.05, true),
+          Tax.exclusiveRate("tier-c", "Tier C", 0.02, true),
+        ]),
+      ],
+      "standard",
+    );
+
+    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(taxTable), state));
+
+    expect(result.taxLines[0]?.amount.amount).toBe(1000n);
+    expect(result.taxLines[1]?.base.amount).toBe(11000n);
+    expect(result.taxLines[1]?.amount.amount).toBe(550n);
+    expect(result.taxLines[2]?.base.amount).toBe(11550n);
+    expect(result.taxLines[2]?.amount.amount).toBe(231n);
+    expect(Effect.runSync(Ledger.tax(result)).amount).toBe(1781n);
+  });
+});
+
+describe("pluggable services", () => {
+  it("resolves per-line tax rates through TaxResolver", () => {
+    const state = makeState(USD, [
+      makeLine("line-1", "Book", makeMoney(USD, 20000n), "books"),
+      makeLine("line-2", "Gadget", makeMoney(USD, 10000n), "standard"),
+    ]);
+
+    const resolver = {
+      resolve: (category: Option.Option<string>) => {
+        if (Option.isSome(category) && category.value === "books") {
+          return Effect.succeed([Tax.exclusiveRate("tax-exempt", "Tax-exempt", 0)]);
+        }
+
+        return Effect.succeed([Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)]);
+      },
+    };
+
+    const result = Effect.runSync(
+      Pipeline.evaluate(Tax.fromResolver, state).pipe(
+        Effect.provideService(Service.TaxResolver, resolver),
+      ),
+    );
+
+    expect(result.taxLines.length).toBe(1);
+    expect(result.taxLines[0]?.id).toBe("line-2:sales-tax");
+    expect(result.taxLines[0]?.amount.amount).toBe(1000n);
+  });
+
+  it("uses AllocationRemainderPolicy when splitting order discounts before tax", () => {
+    const state = makeState(
+      USD,
+      [
+        makeLine("line-1", "Standard", makeMoney(USD, 1000n), "standard"),
+        makeLine("line-2", "Reduced one", makeMoney(USD, 1000n), "reduced"),
+        makeLine("line-3", "Reduced two", makeMoney(USD, 1000n), "reduced"),
+      ],
+      [makeAdjustment("adj-1", "Coupon", makeMoney(USD, 100n))],
+    );
+
+    const taxTable = Tax.table(
+      [
+        Tax.category("standard", [Tax.exclusiveRate("zero", "Zero", 0)]),
+        Tax.category("reduced", [Tax.exclusiveRate("full", "Full", 1)]),
+      ],
+      "standard",
+    );
+
+    const program = Pipeline.evaluate(Tax.rule(taxTable), state);
+    const defaultResult = Effect.runSync(program);
+
+    const overriddenResult = Effect.runSync(
+      program.pipe(Effect.provideService(Service.AllocationRemainderPolicy, "last")),
+    );
+
+    expect(Effect.runSync(Ledger.tax(defaultResult)).amount).toBe(1934n);
+    expect(Effect.runSync(Ledger.tax(overriddenResult)).amount).toBe(1933n);
+  });
+
+  it("provides PriceBook and FxProvider through Context.Service", () => {
+    const program = Effect.gen(function* () {
+      const priceBook = yield* Service.PriceBook;
+      const fxProvider = yield* Service.FxProvider;
+      const price = yield* priceBook.lookup("SKU-1");
+      const rate = yield* fxProvider.rate(USD, EUR);
+
+      return { price, rate };
+    });
+
+    const result = Effect.runSync(
+      program.pipe(
+        Effect.provideService(Service.PriceBook, {
+          lookup: (sku: string) =>
+            sku === "SKU-1" ? Effect.succeedSome(makeMoney(USD, 500n)) : Effect.succeedNone,
+        }),
+        Effect.provideService(Service.FxProvider, {
+          rate: () => Effect.succeedNone,
+        }),
+      ),
+    );
+
+    expect(Option.isSome(result.price)).toBe(true);
+    expect(Option.isNone(result.rate)).toBe(true);
+  });
+});

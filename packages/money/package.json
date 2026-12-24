@@ -1,0 +1,20 @@
+{
+  "name": "@recipt/money",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Money": "./src/Money.ts",
+    "./Currency": "./src/Currency.ts",
+    "./Error": "./src/Error.ts",
+    "./Rounding": "./src/Rounding.ts",
+    "./Allocate": "./src/Allocate.ts",
+    "./Convert": "./src/Convert.ts",
+    "./currencies/*": "./src/currencies/*.ts"
+  },
+  "dependencies": {
+    "effect": "catalog:"
+  }
+}

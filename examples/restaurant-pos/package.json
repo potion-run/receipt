@@ -1,0 +1,16 @@
+{
+  "name": "@recipt/example-restaurant-pos",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.ts"
+  },
+  "dependencies": {
+    "@recipt/core": "workspace:*",
+    "@recipt/money": "workspace:*",
+    "@recipt/presets": "workspace:*",
+    "@recipt/units": "workspace:*",
+    "effect": "catalog:"
+  }
+}

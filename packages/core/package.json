@@ -1,0 +1,32 @@
+{
+  "name": "@recipt/core",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Error": "./src/Error.ts",
+    "./Model": "./src/Model.ts",
+    "./Ledger": "./src/Ledger.ts",
+    "./Rule": "./src/Rule.ts",
+    "./Pipeline": "./src/Pipeline.ts",
+    "./Discount": "./src/Discount.ts",
+    "./Fee": "./src/Fee.ts",
+    "./Tip": "./src/Tip.ts",
+    "./Spec": "./src/Spec.ts",
+    "./Service": "./src/Service.ts",
+    "./Tax": "./src/Tax.ts",
+    "./Split": "./src/Split.ts",
+    "./Refund": "./src/Refund.ts",
+    "./CashRounding": "./src/CashRounding.ts"
+  },
+  "scripts": {
+    "formal:check": "tla formal/check-lifecycle.model.ts -noTE"
+  },
+  "dependencies": {
+    "@recipt/money": "workspace:*",
+    "@recipt/units": "workspace:*",
+    "effect": "catalog:"
+  }
+}

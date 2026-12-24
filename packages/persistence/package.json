@@ -1,0 +1,24 @@
+{
+  "name": "@recipt/persistence",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./CachedPriceBook": "./src/CachedPriceBook.ts",
+    "./CheckStore": "./src/CheckStore.ts",
+    "./ReceiptStore": "./src/ReceiptStore.ts",
+    "./Memory": "./src/Memory.ts",
+    "./Sql": "./src/Sql.ts"
+  },
+  "dependencies": {
+    "@recipt/core": "workspace:*",
+    "@recipt/money": "workspace:*",
+    "@recipt/units": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/sql-sqlite-node": "catalog:"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "@recipt/units",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Unit": "./src/Unit.ts",
+    "./Quantity": "./src/Quantity.ts",
+    "./Rate": "./src/Rate.ts",
+    "./Count": "./src/Count.ts",
+    "./Mass": "./src/Mass.ts",
+    "./Volume": "./src/Volume.ts",
+    "./Length": "./src/Length.ts",
+    "./Duration": "./src/Duration.ts"
+  },
+  "dependencies": {
+    "@recipt/money": "workspace:*",
+    "effect": "catalog:"
+  }
+}

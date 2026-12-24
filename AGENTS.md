@@ -16,7 +16,6 @@ A pnpm monorepo built on Effect v4 (`effect` catalog pin) for composable pricing
 - `VISION.md` — Core principles.
 - `docs/research.md` — Prior art, design decisions, formal verification & DB boundary patterns.
 - `ROADMAP.md` — Milestone overview.
-- `docs/implementation-plan.md` — Subagent-ready task breakdown and acceptance criteria.
 
 ## Coding Rules (Enforced by Linter)
 

@@ -9,6 +9,7 @@
     "integrity": "node tools/oxlint/anti-slop/integrity/run.ts",
     "lint": "effect-tsgo --tsrs-lint oxlint -c oxlint.config.ts --type-check",
     "lint:fix": "effect-tsgo --tsrs-lint oxlint -c oxlint.config.ts --type-check --fix",
+    "test": "vitest run",
     "typecheck": "tsrs --noEmit -p tsconfig.json",
     "vendor:agent-sources": "./scripts/vendor-agent-sources.sh"
   },
@@ -24,8 +25,10 @@
     "oxfmt": "catalog:",
     "oxlint": "catalog:",
     "oxlint-plugin-effect": "catalog:",
+    "tla-ts": "catalog:",
     "tsrs": "catalog:",
-    "typescript": "catalog:"
+    "typescript": "catalog:",
+    "vitest": "catalog:"
   },
   "packageManager": "pnpm@12.30.1"
 }
