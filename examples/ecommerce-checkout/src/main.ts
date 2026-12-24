@@ -1,8 +1,10 @@
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Rational is pinned by the workspace catalog for exact pricing arithmetic
+import * as Discount from "@recipt/core/Discount";
 import * as Exchange from "@recipt/core/Exchange";
 import * as Ledger from "@recipt/core/Ledger";
 import * as Model from "@recipt/core/Model";
 import * as PriceList from "@recipt/core/PriceList";
+import * as PromoSolver from "@recipt/core/PromoSolver";
 import * as ShiftReport from "@recipt/core/ShiftReport";
 import * as Shipment from "@recipt/core/Shipment";
 import * as Spec from "@recipt/core/Spec";
@@ -32,6 +34,7 @@ const program = Effect.gen(function* () {
   const shippingPerKilogram = yield* Money.fromMinorUnits(USD, 200n);
   const freeShippingThreshold = yield* Money.fromMinorUnits(USD, 10000n);
   const giftCardAmount = yield* Money.fromMinorUnits(USD, 2000n);
+  const exclusiveOrderDiscount = yield* Money.fromMinorUnits(USD, 1000n);
 
   const priceList = PriceList.PriceList.make({
     id: "web-vip",
@@ -119,11 +122,52 @@ const program = Effect.gen(function* () {
     isTaxable: true,
   });
 
+  const promotions: ReadonlyArray<PromoSolver.PromotionCandidate> = [
+    {
+      id: "tee-15",
+      label: "Tee 15% off",
+      promotionClass: "product",
+      combinesWith: PromoSolver.CombinesWith.make({
+        product: true,
+        order: false,
+        shipping: true,
+      }),
+      rule: Discount.linePercent(15, "line-1", "Tee 15% off", "tee-15"),
+      priority: 2,
+    },
+    {
+      id: "order-exclusive",
+      label: "Exclusive $10 off",
+      promotionClass: "order",
+      combinesWith: PromoSolver.CombinesWith.make({
+        product: false,
+        order: false,
+        shipping: false,
+      }),
+      rule: Discount.fixed(exclusiveOrderDiscount, "Exclusive $10 off", "order-exclusive"),
+      priority: 10,
+      exclusiveGroup: "order-exclusive",
+    },
+    {
+      id: "shipping-50",
+      label: "Half-price shipping",
+      promotionClass: "shipping",
+      combinesWith: PromoSolver.CombinesWith.make({
+        product: true,
+        order: false,
+        shipping: false,
+      }),
+      rule: Shipment.shippingDiscountPercent(50, "Half-price shipping", "shipping-50"),
+      priority: 1,
+    },
+  ];
+
   const options: Ecommerce.EcommerceOptions = {
     taxTable,
     priceList,
     priceContext: PriceList.PriceContext.make({ channel: "web", customerGroup: "vip" }),
     priceStrategy: "priority",
+    promotions,
     discounts: [
       Spec.DiscountPercentSpec.make({
         id: "welcome",
@@ -237,15 +281,39 @@ const program = Effect.gen(function* () {
   );
 
   const traceRows = Array.map(traced.trace, (entry) => {
+    const label =
+      entry.ruleLabel === undefined ? entry.ruleId : `${entry.ruleId} (${entry.ruleLabel})`;
+
     if (Predicate.isTagged(entry, "Skipped")) {
-      return `  skipped/${entry.ruleId}: ${entry.reason}`;
+      return `  skipped/${label}: ${entry.reason}`;
     }
 
     if (Predicate.isTagged(entry, "LostCompetition")) {
-      return `  lost/${entry.ruleId} -> ${entry.winnerId}`;
+      return `  lost/${label} -> ${entry.winnerId}`;
     }
 
-    return `  applied/${entry.ruleId}`;
+    return `  applied/${label}`;
+  });
+
+  const promotionIds = Array.map(promotions, (promotion) => promotion.id);
+
+  const promotionRows = Array.flatMap(traced.trace, (entry) => {
+    if (!Array.some(promotionIds, (id) => id === entry.ruleId)) {
+      return [];
+    }
+
+    const label =
+      entry.ruleLabel === undefined ? entry.ruleId : `${entry.ruleId} (${entry.ruleLabel})`;
+
+    if (Predicate.isTagged(entry, "Skipped")) {
+      return [`  skipped/${label}: ${entry.reason}`];
+    }
+
+    if (Predicate.isTagged(entry, "LostCompetition")) {
+      return [`  lost/${label} -> ${entry.winnerId}`];
+    }
+
+    return [`  applied/${label}`];
   });
 
   const hintRows = Array.map(traced.hints, (hint) => `  hint: ${hint}`);
@@ -267,6 +335,9 @@ const program = Effect.gen(function* () {
       ...tenderRows,
       `Expected cash drawer: ${expectedCashText}`,
       `Over/short variance:  ${varianceText}`,
+      "",
+      "Promotion solver:",
+      ...promotionRows,
       "",
       "Rule trace:",
       ...traceRows,

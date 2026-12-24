@@ -7,6 +7,7 @@ import * as Ledger from "@recipt/core/Ledger";
 import * as Model from "@recipt/core/Model";
 import * as Pipeline from "@recipt/core/Pipeline";
 import * as PriceList from "@recipt/core/PriceList";
+import * as PromoSolver from "@recipt/core/PromoSolver";
 import * as ReceiptText from "@recipt/core/ReceiptText";
 import * as Rule from "@recipt/core/Rule";
 import * as ShiftReport from "@recipt/core/ShiftReport";
@@ -28,6 +29,7 @@ export type EcommerceError = PricingError | InvalidAmountError | InvalidRatiosEr
 export interface EcommerceOptions {
   readonly taxTable: Tax.TaxTable;
   readonly discounts?: ReadonlyArray<Spec.DiscountSpec>;
+  readonly promotions?: ReadonlyArray<PromoSolver.PromotionCandidate<EcommerceError, never>>;
   readonly fees?: ReadonlyArray<Spec.FeeSpec>;
   readonly priceList?: PriceList.PriceList;
   readonly priceContext?: PriceList.PriceContext;
@@ -111,29 +113,35 @@ const freeShippingOptions = (options: EcommerceOptions): Shipment.FreeShippingOp
   return { ...base, mode: options.freeShippingMode };
 };
 
-const shippingRules = (
+const shipmentRules = (
   options: EcommerceOptions,
 ): ReadonlyArray<Rule.PricingRule<never, EcommerceError, never>> => {
   const calculator = options.shippingCalculator ?? options.shipmentCalculator;
 
-  const shipmentRules =
-    options.shipments === undefined || calculator === undefined
-      ? []
-      : [
-          Rule.whenEligible(
-            { id: "shipping", label: "Shipping" },
-            () => Trace.Eligible.make({}),
-            Shipment.rule(options.shipments, calculator, options.shippingOptions),
-          ),
-        ];
-
-  const freeShippingRules =
-    options.freeShippingThreshold === undefined
-      ? []
-      : [Shipment.freeShipping(options.freeShippingThreshold, freeShippingOptions(options))];
-
-  return Array.appendAll(shipmentRules, freeShippingRules);
+  return options.shipments === undefined || calculator === undefined
+    ? []
+    : [
+        Rule.whenEligible(
+          { id: "shipping", label: "Shipping" },
+          () => Trace.Eligible.make({}),
+          Shipment.rule(options.shipments, calculator, options.shippingOptions),
+        ),
+      ];
 };
+
+const freeShippingRules = (
+  options: EcommerceOptions,
+): ReadonlyArray<Rule.PricingRule<never, EcommerceError, never>> =>
+  options.freeShippingThreshold === undefined
+    ? []
+    : [Shipment.freeShipping(options.freeShippingThreshold, freeShippingOptions(options))];
+
+const promotionRules = (
+  options: EcommerceOptions,
+): ReadonlyArray<Rule.PricingRule<never, EcommerceError, never>> =>
+  options.promotions === undefined || options.promotions.length === 0
+    ? []
+    : [PromoSolver.rule(options.promotions)];
 
 const legacyTender = (options: EcommerceOptions): Option.Option<string> =>
   Predicate.isString(options.tender) ? Option.some(options.tender) : Option.none();
@@ -201,7 +209,13 @@ export const pipeline = (
   const tax = Tax.rule(options.taxTable);
 
   const rules: ReadonlyArray<Rule.PricingRule<never, EcommerceError, never>> = Array.appendAll(
-    Array.appendAll(Array.appendAll(priceRules(options), discounts), shippingRules(options)),
+    Array.appendAll(
+      Array.appendAll(
+        Array.appendAll(Array.appendAll(priceRules(options), discounts), shipmentRules(options)),
+        promotionRules(options),
+      ),
+      freeShippingRules(options),
+    ),
     Array.appendAll(fees, [tax]),
   );
 

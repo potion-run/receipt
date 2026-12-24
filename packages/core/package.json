@@ -2,6 +2,9 @@
   "name": "@recipt/core",
   "version": "0.0.0",
   "private": true,
+  "files": [
+    "dist"
+  ],
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -24,6 +27,7 @@
     "./Exchange": "./src/Exchange.ts",
     "./CashRounding": "./src/CashRounding.ts",
     "./PriceList": "./src/PriceList.ts",
+    "./PromoSolver": "./src/PromoSolver.ts",
     "./Bundle": "./src/Bundle.ts",
     "./Deposit": "./src/Deposit.ts",
     "./Diff": "./src/Diff.ts",
@@ -114,6 +118,10 @@
       "./PriceList": {
         "types": "./dist/PriceList.d.ts",
         "default": "./dist/PriceList.js"
+      },
+      "./PromoSolver": {
+        "types": "./dist/PromoSolver.d.ts",
+        "default": "./dist/PromoSolver.js"
       },
       "./Bundle": {
         "types": "./dist/Bundle.d.ts",

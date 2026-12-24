@@ -76,3 +76,11 @@
 - [x] Performance benchmarks (100-line and 1,000-line carts/checks) verifying sub-millisecond evaluation and bounded `Rational` denominator growth.
 - [x] Publishable ESM + `.d.ts` build pipeline across all workspace packages with `exports` & tree-shaking verification against built `dist/` artifacts.
 
+## Milestone 13 — Shopify-Style Promo Combination Matrix & Optimal Solver (`@recipt/core`)
+- [x] `PromoSolver`: `PromotionClass` (`"product"` | `"order"` | `"shipping"`), symmetric `CombinesWith` compatibility matrix, exclusive groups, redemption/budget caps, and optimal compatible subset solver (canonical precedence `product -> order -> shipping`, deterministic tie-breaking, full `RuleTrace` output).
+- [x] Wire `PromoSolver` into `@recipt/presets` (`Ecommerce`) and verify optimality, pairwise compatibility, and order-independence via `effect/Arbitrary`.
+
+## Milestone 14 — v0.1 Release Hardening, Cross-Module Lifecycle Tests, Docs & CI
+- [x] End-to-end cross-module integration test suites (full Restaurant POS shift lifecycle through Z-report & double-entry journal; full cross-border Shopify checkout through FX, promo solver, exchange, marketplace split & receipt text).
+- [x] Concise `README.md` for every package (`packages/*/README.md`) and updated root `README.md` with runnable quick-start and Dinero.js migration guide.
+- [x] `.github/workflows/ci.yml` running `build`, `format:check`, `typecheck`, `lint`, `integrity`, `test`, `formal:check`, plus `pnpm pack` external-consumer smoke test.

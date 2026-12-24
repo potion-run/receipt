@@ -32,6 +32,8 @@ export * as Pipeline from "./Pipeline.ts";
 
 export * as PriceList from "./PriceList.ts";
 
+export * as PromoSolver from "./PromoSolver.ts";
+
 export * as ReceiptText from "./ReceiptText.ts";
 
 export * as Refund from "./Refund.ts";

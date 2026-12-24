@@ -8,6 +8,7 @@
     "packages/*/src/**/*.ts",
     "packages/*/test/**/*.ts",
     "examples/*/src/**/*.ts",
+    "scripts/**/*.ts",
     "tools/build/**/*.ts"
   ]
 }

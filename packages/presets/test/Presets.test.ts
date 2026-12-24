@@ -1,10 +1,12 @@
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary is the pinned property-testing API
 import * as Accounting from "@recipt/core/Accounting";
 import * as CashRounding from "@recipt/core/CashRounding";
+import * as Discount from "@recipt/core/Discount";
 import * as Fx from "@recipt/core/Fx";
 import * as Ledger from "@recipt/core/Ledger";
 import * as Model from "@recipt/core/Model";
 import * as PriceList from "@recipt/core/PriceList";
+import * as PromoSolver from "@recipt/core/PromoSolver";
 import * as Refund from "@recipt/core/Refund";
 import * as ShiftReport from "@recipt/core/ShiftReport";
 import * as Shipment from "@recipt/core/Shipment";
@@ -25,6 +27,7 @@ import * as Mass from "@recipt/units/Mass";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Rational from "effect/Rational";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
@@ -125,6 +128,103 @@ describe("Ecommerce preset", () => {
     expect(receipt.totals.grandTotal.amount).toBe(7721n);
     expect(Effect.runSync(Ledger.assertBalanced(receipt))).toBeUndefined();
     expect(Ecommerce.rule).toBe(Ecommerce.pipeline);
+  });
+
+  it("stacks product and shipping promos while an exclusive order promo competes", () => {
+    const state = makeState(USD, [
+      makeLine("line-1", "Tee", Count.each(1), makeMoney(USD, 5000n), "standard"),
+    ]);
+
+    const rate = Shipment.WeightRate.make({
+      id: "flat",
+      name: "Flat",
+      baseFee: makeMoney(USD, 1000n),
+      perKilogram: makeMoney(USD, 0n),
+    });
+
+    const shipment = Shipment.Shipment.make({
+      id: "ship-1",
+      type: "ship",
+      lineIds: ["line-1"],
+      weight: Mass.kg(1),
+      method: "Standard shipping",
+      isTaxable: true,
+    });
+
+    const taxTable = Tax.table(
+      [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)])],
+      "standard",
+    );
+
+    const promotions: ReadonlyArray<PromoSolver.PromotionCandidate> = [
+      {
+        id: "product-tee",
+        label: "Tee 20% off",
+        promotionClass: "product",
+        combinesWith: PromoSolver.CombinesWith.make({
+          product: true,
+          order: false,
+          shipping: true,
+        }),
+        rule: Discount.linePercent(20, "line-1", "Tee 20% off", "product-tee"),
+      },
+      {
+        id: "order-exclusive",
+        label: "Exclusive $12 off",
+        promotionClass: "order",
+        combinesWith: PromoSolver.CombinesWith.make({
+          product: false,
+          order: false,
+          shipping: false,
+        }),
+        rule: Discount.fixed(makeMoney(USD, 1200n), "Exclusive $12 off", "order-exclusive"),
+        priority: 10,
+        exclusiveGroup: "order-exclusive",
+      },
+      {
+        id: "shipping-5",
+        label: "Shipping $5 off",
+        promotionClass: "shipping",
+        combinesWith: PromoSolver.CombinesWith.make({
+          product: true,
+          order: false,
+          shipping: false,
+        }),
+        rule: Shipment.shippingDiscountFixed(makeMoney(USD, 500n), "Shipping $5 off", "shipping-5"),
+      },
+    ];
+
+    const traced = Effect.runSync(
+      Ecommerce.checkoutWithTrace(state, {
+        taxTable,
+        shipments: [shipment],
+        shippingCalculator: Shipment.weightCalculator(rate),
+        promotions,
+      }),
+    );
+
+    expect(traced.receipt.totals.gross.amount).toBe(5000n);
+    expect(traced.receipt.totals.discounts.amount).toBe(1000n);
+    expect(traced.receipt.totals.fees.amount).toBe(500n);
+    expect(traced.receipt.totals.tax.amount).toBe(450n);
+    expect(traced.receipt.totals.grandTotal.amount).toBe(4950n);
+
+    const productEntry = Array.findFirst(traced.trace, (entry) => entry.ruleId === "product-tee");
+    const shippingEntry = Array.findFirst(traced.trace, (entry) => entry.ruleId === "shipping-5");
+    const orderEntry = Array.findFirst(traced.trace, (entry) => entry.ruleId === "order-exclusive");
+
+    expect(Option.isSome(productEntry) && Schema.is(Trace.Applied)(productEntry.value)).toBe(true);
+    expect(Option.isSome(shippingEntry) && Schema.is(Trace.Applied)(shippingEntry.value)).toBe(
+      true,
+    );
+    expect(Option.isSome(orderEntry) && Schema.is(Trace.Skipped)(orderEntry.value)).toBe(true);
+
+    const orderReason = Option.match(orderEntry, {
+      onNone: () => undefined,
+      onSome: (entry) => (Schema.is(Trace.Skipped)(entry) ? entry.reason : undefined),
+    });
+
+    expect(orderReason).toBe("Incompatible with applied promotion: product-tee");
   });
 
   it("supports tax-inclusive VAT checkouts", () => {
