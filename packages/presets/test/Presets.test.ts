@@ -6,6 +6,7 @@ import * as Ledger from "@recipt/core/Ledger";
 import * as Model from "@recipt/core/Model";
 import * as PriceList from "@recipt/core/PriceList";
 import * as Refund from "@recipt/core/Refund";
+import * as ShiftReport from "@recipt/core/ShiftReport";
 import * as Shipment from "@recipt/core/Shipment";
 import * as Spec from "@recipt/core/Spec";
 import * as Split from "@recipt/core/Split";
@@ -19,6 +20,7 @@ import { USD } from "@recipt/money/currencies/USD";
 import type { Currency } from "@recipt/money/Currency";
 import * as Money from "@recipt/money/Money";
 import * as Count from "@recipt/units/Count";
+import * as Duration from "@recipt/units/Duration";
 import * as Mass from "@recipt/units/Mass";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
@@ -695,5 +697,95 @@ describe("preset property invariants", () => {
         );
       }),
     );
+  });
+});
+
+describe("preset helper cohesion", () => {
+  it("exposes exchange, receipt text, shift report, and tip pool helpers", () => {
+    const state = makeState(USD, [
+      makeLine("line-1", "Tee", Count.each(2), makeMoney(USD, 2000n), "standard"),
+    ]);
+
+    const receipt = Effect.runSync(Ecommerce.checkout(state, { taxTable: usTax }));
+
+    const settlement = Effect.runSync(
+      Ecommerce.settle(receipt, [
+        Tender.Card.make({
+          id: "card-1",
+          amount: receipt.totals.grandTotal,
+          reference: "auth-helper",
+        }),
+      ]),
+    );
+
+    const exchange = Effect.runSync(
+      Ecommerce.exchange({
+        returnedCredit: makeMoney(USD, 1000n),
+        replacementTotal: makeMoney(USD, 1200n),
+        issueStoreCredit: true,
+      }),
+    );
+
+    expect(exchange.netBalanceDue.amount).toBe(200n);
+    expect(Ecommerce.exchange).toBe(Ecommerce.evaluateExchange);
+    expect(RetailPos.exchange).toBe(RetailPos.evaluateExchange);
+    expect(RestaurantPos.exchange).toBe(RestaurantPos.evaluateExchange);
+    expect(Ecommerce.renderReceipt).toBe(Ecommerce.renderReceiptText);
+    expect(Ecommerce.renderReceipt).toBe(RetailPos.renderReceipt);
+    expect(Ecommerce.renderReceipt).toBe(RestaurantPos.renderReceipt);
+    expect(Ecommerce.summarizeShift).toBe(RetailPos.summarizeShift);
+    expect(Ecommerce.summarizeShift).toBe(RestaurantPos.summarizeShift);
+    expect(RestaurantPos.distributeTips).toBe(RestaurantPos.tipPool);
+
+    const receiptLines = Ecommerce.renderReceipt(
+      receipt,
+      {
+        width: 32,
+        headerLines: ["Helper test"],
+        footerLines: ["Thanks"],
+      },
+      settlement,
+    );
+
+    expect(receiptLines.length).toBeGreaterThan(0);
+    expect(Array.every(receiptLines, (line) => line.length <= 32)).toBe(true);
+
+    const shift = Effect.runSync(
+      Ecommerce.summarizeShift(
+        ShiftReport.ShiftInput.make({
+          currency: USD,
+          receipts: [receipt],
+          settlements: [settlement],
+        }),
+      ),
+    );
+
+    expect(shift.receiptCount).toBe(1);
+    expect(
+      Array.some(
+        shift.tenderTotals,
+        (tender) =>
+          tender.kind === "card" && tender.amount.amount === receipt.totals.grandTotal.amount,
+      ),
+    ).toBe(true);
+
+    const payouts = Effect.runSync(
+      RestaurantPos.distributeTips(makeMoney(USD, 1000n), [
+        {
+          staffId: "alice",
+          role: "server",
+          hoursWorked: Duration.hours(1),
+          weight: 1,
+        },
+        {
+          staffId: "bob",
+          role: "bartender",
+          hoursWorked: Duration.hours(1),
+          weight: 1,
+        },
+      ]),
+    );
+
+    expect(Array.map(payouts, (payout) => payout.amount.amount)).toEqual([500n, 500n]);
   });
 });

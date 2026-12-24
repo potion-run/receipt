@@ -21,6 +21,7 @@
     "./Tax": "./src/Tax.ts",
     "./Split": "./src/Split.ts",
     "./Refund": "./src/Refund.ts",
+    "./Exchange": "./src/Exchange.ts",
     "./CashRounding": "./src/CashRounding.ts",
     "./PriceList": "./src/PriceList.ts",
     "./Bundle": "./src/Bundle.ts",
@@ -29,10 +30,144 @@
     "./Trace": "./src/Trace.ts",
     "./Loyalty": "./src/Loyalty.ts",
     "./Tender": "./src/Tender.ts",
-    "./Accounting": "./src/Accounting.ts"
+    "./Accounting": "./src/Accounting.ts",
+    "./ShiftReport": "./src/ShiftReport.ts",
+    "./TipPool": "./src/TipPool.ts",
+    "./ReceiptText": "./src/ReceiptText.ts",
+    "./Marketplace": "./src/Marketplace.ts",
+    "./Subscription": "./src/Subscription.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./Error": {
+        "types": "./dist/Error.d.ts",
+        "default": "./dist/Error.js"
+      },
+      "./Model": {
+        "types": "./dist/Model.d.ts",
+        "default": "./dist/Model.js"
+      },
+      "./Ledger": {
+        "types": "./dist/Ledger.d.ts",
+        "default": "./dist/Ledger.js"
+      },
+      "./Rule": {
+        "types": "./dist/Rule.d.ts",
+        "default": "./dist/Rule.js"
+      },
+      "./Pipeline": {
+        "types": "./dist/Pipeline.d.ts",
+        "default": "./dist/Pipeline.js"
+      },
+      "./Discount": {
+        "types": "./dist/Discount.d.ts",
+        "default": "./dist/Discount.js"
+      },
+      "./Fee": {
+        "types": "./dist/Fee.d.ts",
+        "default": "./dist/Fee.js"
+      },
+      "./Fx": {
+        "types": "./dist/Fx.d.ts",
+        "default": "./dist/Fx.js"
+      },
+      "./Tip": {
+        "types": "./dist/Tip.d.ts",
+        "default": "./dist/Tip.js"
+      },
+      "./Spec": {
+        "types": "./dist/Spec.d.ts",
+        "default": "./dist/Spec.js"
+      },
+      "./Service": {
+        "types": "./dist/Service.d.ts",
+        "default": "./dist/Service.js"
+      },
+      "./Shipment": {
+        "types": "./dist/Shipment.d.ts",
+        "default": "./dist/Shipment.js"
+      },
+      "./Tax": {
+        "types": "./dist/Tax.d.ts",
+        "default": "./dist/Tax.js"
+      },
+      "./Split": {
+        "types": "./dist/Split.d.ts",
+        "default": "./dist/Split.js"
+      },
+      "./Refund": {
+        "types": "./dist/Refund.d.ts",
+        "default": "./dist/Refund.js"
+      },
+      "./Exchange": {
+        "types": "./dist/Exchange.d.ts",
+        "default": "./dist/Exchange.js"
+      },
+      "./CashRounding": {
+        "types": "./dist/CashRounding.d.ts",
+        "default": "./dist/CashRounding.js"
+      },
+      "./PriceList": {
+        "types": "./dist/PriceList.d.ts",
+        "default": "./dist/PriceList.js"
+      },
+      "./Bundle": {
+        "types": "./dist/Bundle.d.ts",
+        "default": "./dist/Bundle.js"
+      },
+      "./Deposit": {
+        "types": "./dist/Deposit.d.ts",
+        "default": "./dist/Deposit.js"
+      },
+      "./Diff": {
+        "types": "./dist/Diff.d.ts",
+        "default": "./dist/Diff.js"
+      },
+      "./Trace": {
+        "types": "./dist/Trace.d.ts",
+        "default": "./dist/Trace.js"
+      },
+      "./Loyalty": {
+        "types": "./dist/Loyalty.d.ts",
+        "default": "./dist/Loyalty.js"
+      },
+      "./Tender": {
+        "types": "./dist/Tender.d.ts",
+        "default": "./dist/Tender.js"
+      },
+      "./Accounting": {
+        "types": "./dist/Accounting.d.ts",
+        "default": "./dist/Accounting.js"
+      },
+      "./ShiftReport": {
+        "types": "./dist/ShiftReport.d.ts",
+        "default": "./dist/ShiftReport.js"
+      },
+      "./TipPool": {
+        "types": "./dist/TipPool.d.ts",
+        "default": "./dist/TipPool.js"
+      },
+      "./ReceiptText": {
+        "types": "./dist/ReceiptText.d.ts",
+        "default": "./dist/ReceiptText.js"
+      },
+      "./Marketplace": {
+        "types": "./dist/Marketplace.d.ts",
+        "default": "./dist/Marketplace.js"
+      },
+      "./Subscription": {
+        "types": "./dist/Subscription.d.ts",
+        "default": "./dist/Subscription.js"
+      }
+    }
   },
   "scripts": {
-    "formal:check": "tla formal/check-lifecycle.model.ts -noTE"
+    "formal:check": "tla formal/check-lifecycle.model.ts -noTE",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../../tools/build/rewrite-declaration-imports.ts dist"
   },
   "dependencies": {
     "@recipt/money": "workspace:*",

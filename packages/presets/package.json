@@ -10,6 +10,29 @@
     "./RetailPos": "./src/RetailPos.ts",
     "./RestaurantPos": "./src/RestaurantPos.ts"
   },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./Ecommerce": {
+        "types": "./dist/Ecommerce.d.ts",
+        "default": "./dist/Ecommerce.js"
+      },
+      "./RetailPos": {
+        "types": "./dist/RetailPos.d.ts",
+        "default": "./dist/RetailPos.js"
+      },
+      "./RestaurantPos": {
+        "types": "./dist/RestaurantPos.d.ts",
+        "default": "./dist/RestaurantPos.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../../tools/build/rewrite-declaration-imports.ts dist"
+  },
   "dependencies": {
     "@recipt/core": "workspace:*",
     "@recipt/money": "workspace:*",

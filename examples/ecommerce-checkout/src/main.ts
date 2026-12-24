@@ -1,7 +1,9 @@
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Rational is pinned by the workspace catalog for exact pricing arithmetic
+import * as Exchange from "@recipt/core/Exchange";
 import * as Ledger from "@recipt/core/Ledger";
 import * as Model from "@recipt/core/Model";
 import * as PriceList from "@recipt/core/PriceList";
+import * as ShiftReport from "@recipt/core/ShiftReport";
 import * as Shipment from "@recipt/core/Shipment";
 import * as Spec from "@recipt/core/Spec";
 import * as Tax from "@recipt/core/Tax";
@@ -17,13 +19,9 @@ import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
-import * as Rational from "effect/Rational";
 
 const formatMoney = (money: Money.Money<string>): Effect.Effect<string, InvalidAmountError> =>
   Effect.map(Money.toDecimal(money), (decimal) => `${money.currency.code} ${decimal}`);
-
-const formatQuantity = (line: Model.LineItem): string =>
-  `${Rational.format(line.quantity.value)} ${line.quantity.unit.symbol}`;
 
 const program = Effect.gen(function* () {
   const teePrice = yield* Money.fromMinorUnits(USD, 2499n);
@@ -170,48 +168,70 @@ const program = Effect.gen(function* () {
 
   const settlement = yield* Ecommerce.settle(receipt, tenders);
 
-  const lineRows = yield* Effect.forEach(
-    receipt.lines,
-    (line) =>
-      Effect.gen(function* () {
-        const gross = yield* Ledger.lineGross(line);
-        const amount = yield* formatMoney(gross);
-
-        return `${line.name} x ${formatQuantity(line)}  ${amount}`;
-      }),
-    { concurrency: 1 },
+  const receiptLines = Ecommerce.renderReceipt(
+    receipt,
+    {
+      width: 42,
+      headerLines: ["Recipt ecommerce checkout", "Order #1001"],
+      footerLines: ["Thank you for shopping with Recipt"],
+    },
+    settlement,
   );
 
-  const adjustmentRows = yield* Effect.forEach(
-    receipt.adjustments,
-    (adjustment) =>
-      Effect.gen(function* () {
-        const amount = yield* formatMoney(adjustment.amount);
-        const scope = adjustment.lineId ?? "order";
-
-        return `  discount/${scope}: ${adjustment.label} -${amount}`;
+  const replacementState = Model.PricingState.make({
+    currency: USD,
+    lines: [
+      Model.LineItem.make({
+        id: "replacement-1",
+        sku: "CAP",
+        name: "Canvas cap",
+        quantity: Count.each(1),
+        unitPrice: capPrice,
+        modifiers: [],
+        taxCategory: "standard",
       }),
-    { concurrency: 1 },
+    ],
+    adjustments: [],
+    taxLines: [],
+    fees: [],
+    tips: [],
+    rounding: [],
+  });
+
+  const replacementReceipt = yield* Ecommerce.checkout(replacementState, { taxTable });
+
+  const exchange = yield* Ecommerce.exchange({
+    returned: receipt,
+    returnedLineIds: ["line-2"],
+    replacement: replacementReceipt,
+    restockingFee: Exchange.percent(10, false),
+    issueStoreCredit: true,
+  });
+
+  const shift = yield* Ecommerce.summarizeShift(
+    ShiftReport.ShiftInput.make({
+      currency: USD,
+      receipts: [receipt],
+      settlements: [settlement],
+    }),
   );
 
-  const feeRows = yield* Effect.forEach(
-    receipt.fees,
-    (fee) =>
+  const exchangeCreditText = yield* formatMoney(exchange.returnedCredit);
+  const exchangeFeeText = yield* formatMoney(exchange.restockingFee);
+  const exchangeReplacementText = yield* formatMoney(exchange.replacementTotal);
+  const exchangeBalanceText = yield* formatMoney(exchange.netBalanceDue);
+  const exchangeRefundText = yield* formatMoney(exchange.netRefundDue);
+  const exchangeStoreCreditText = yield* formatMoney(exchange.storeCreditIssued);
+  const expectedCashText = yield* formatMoney(shift.expectedCashDrawer);
+  const varianceText = yield* formatMoney(shift.overShortVariance);
+
+  const tenderRows = yield* Effect.forEach(
+    shift.tenderTotals,
+    (tender) =>
       Effect.gen(function* () {
-        const amount = yield* formatMoney(fee.amount);
+        const amount = yield* formatMoney(tender.amount);
 
-        return `  fee: ${fee.name} +${amount}`;
-      }),
-    { concurrency: 1 },
-  );
-
-  const taxRows = yield* Effect.forEach(
-    receipt.taxLines,
-    (taxLine) =>
-      Effect.gen(function* () {
-        const amount = yield* formatMoney(taxLine.amount);
-
-        return `  tax/${taxLine.name} on ${taxLine.id}: +${amount}`;
+        return `  ${tender.kind}: ${amount}`;
       }),
     { concurrency: 1 },
   );
@@ -230,40 +250,27 @@ const program = Effect.gen(function* () {
 
   const hintRows = Array.map(traced.hints, (hint) => `  hint: ${hint}`);
 
-  const grossText = yield* formatMoney(receipt.totals.gross);
-  const discountsText = yield* formatMoney(receipt.totals.discounts);
-  const feesText = yield* formatMoney(receipt.totals.fees);
-  const taxText = yield* formatMoney(receipt.totals.tax);
-  const totalText = yield* formatMoney(receipt.totals.grandTotal);
-  const giftCardText = yield* formatMoney(giftCardAmount);
-  const cardText = yield* formatMoney(cardAmount);
-  const paidText = yield* formatMoney(settlement.amountPaid);
-  const changeText = yield* formatMoney(settlement.changeDue);
-  const balanceText = yield* formatMoney(settlement.balanceDue);
-
   const rows = Array.appendAll(
     [
-      "Recipt ecommerce checkout",
-      "-------------------------",
-      ...lineRows,
-      ...adjustmentRows,
-      ...feeRows,
-      ...taxRows,
-      "-------------------------",
-      `Gross:      ${grossText}`,
-      `Discounts: -${discountsText}`,
-      `Fees:      +${feesText}`,
-      `Tax:       +${taxText}`,
-      `Total:      ${totalText}`,
-      "-------------------------",
+      ...receiptLines,
+      "",
+      "Exchange:",
+      `Returned credit: ${exchangeCreditText}`,
+      `Restocking fee:  ${exchangeFeeText}`,
+      `Replacement:     ${exchangeReplacementText}`,
+      `Balance due:     ${exchangeBalanceText}`,
+      `Refund due:      ${exchangeRefundText}`,
+      `Store credit:    ${exchangeStoreCreditText}`,
+      "",
+      "Shift report:",
+      `Receipts: ${shift.receiptCount}, settlements: ${shift.settlementCount}`,
+      ...tenderRows,
+      `Expected cash drawer: ${expectedCashText}`,
+      `Over/short variance:  ${varianceText}`,
+      "",
       "Rule trace:",
       ...traceRows,
       ...hintRows,
-      "-------------------------",
-      `Tenders:    gift card ${giftCardText} + card ${cardText}`,
-      `Paid:       ${paidText}`,
-      `Change:     ${changeText}`,
-      `Balance:    ${balanceText}`,
     ],
     [`Items: ${receipt.lines.length}, adjustments: ${receipt.adjustments.length}`],
   );

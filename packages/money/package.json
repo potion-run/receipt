@@ -15,6 +15,49 @@
     "./currencies/*": "./src/currencies/*.ts",
     "./Format": "./src/Format.ts"
   },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./Money": {
+        "types": "./dist/Money.d.ts",
+        "default": "./dist/Money.js"
+      },
+      "./Currency": {
+        "types": "./dist/Currency.d.ts",
+        "default": "./dist/Currency.js"
+      },
+      "./Error": {
+        "types": "./dist/Error.d.ts",
+        "default": "./dist/Error.js"
+      },
+      "./Rounding": {
+        "types": "./dist/Rounding.d.ts",
+        "default": "./dist/Rounding.js"
+      },
+      "./Allocate": {
+        "types": "./dist/Allocate.d.ts",
+        "default": "./dist/Allocate.js"
+      },
+      "./Convert": {
+        "types": "./dist/Convert.d.ts",
+        "default": "./dist/Convert.js"
+      },
+      "./currencies/*": {
+        "types": "./dist/currencies/*.d.ts",
+        "default": "./dist/currencies/*.js"
+      },
+      "./Format": {
+        "types": "./dist/Format.d.ts",
+        "default": "./dist/Format.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../../tools/build/rewrite-declaration-imports.ts dist"
+  },
   "dependencies": {
     "effect": "catalog:"
   }

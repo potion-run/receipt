@@ -60,3 +60,19 @@
 - [x] Presentment vs. settlement FX snapshots in `ReceiptSnapshot` with explicit refund FX policy (original vs. spot rate).
 - [x] `Ledger.toJournalEntries`: balanced double-entry accounting projection (`sum(debits) === sum(credits)`).
 - [x] Automated tree-shaking verification gate in CI + updated `@recipt/presets` and `examples/`.
+
+## Milestone 10 — Exchanges, POS Shift Reconciliation & Tip Pooling (`@recipt/core`)
+- [x] `Exchange`: return items + replacement items in a single equation (`netBalanceDue` / `netRefundDue`), preserving original promo/tax basis, with fixed/percent restocking fees (taxable or non-taxable) and store-credit issuance.
+- [x] `ShiftReport` (X-Report / Z-Report): aggregate `ReceiptSnapshot`s, `Settlement`s, `Refund`s, and cash-drawer events (`openingFloat`, `payIn`, `payOut`) into sales, tax, tender, expected-drawer, and over/short variance summaries.
+- [x] `TipPool`: penny-exact tip distribution across staff by hours worked (`@recipt/units` `Duration`) and role weights via `Money.allocate`.
+
+## Milestone 11 — Marketplace Splits, Subscriptions & Thermal Receipt Renderer (`@recipt/core`)
+- [x] `Marketplace`: multi-vendor payout splits with platform commissions (percent + fixed), pro-rata payment processor fee allocation, marketplace-facilitator tax withholding, and exact vendor payouts.
+- [x] `Subscription`: mid-cycle upgrade/downgrade proration using `@recipt/units` (`Duration` + `Rate`), graduated/volume/stairstep metered usage tiers, and credit notes.
+- [x] `ReceiptText`: pure width-aligned thermal receipt formatter (32/42/48-column plain text) from `ReceiptSnapshot` + optional `Settlement` using `@recipt/money/Format`.
+
+## Milestone 12 — API Cohesion Audit, Benchmarks & Publishable Build Pipeline (v0.1 Release)
+- [x] API cohesion & ergonomics audit across `@recipt/money`, `@recipt/units`, `@recipt/core`, and `@recipt/presets` (consistent `dual` signatures, subpath export parity, updated `examples/`).
+- [x] Performance benchmarks (100-line and 1,000-line carts/checks) verifying sub-millisecond evaluation and bounded `Rational` denominator growth.
+- [x] Publishable ESM + `.d.ts` build pipeline across all workspace packages with `exports` & tree-shaking verification against built `dist/` artifacts.
+

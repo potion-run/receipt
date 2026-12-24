@@ -1,12 +1,15 @@
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - FxSnapshot carries exact effect/Rational rates pinned by the workspace catalog
 import * as CashRounding from "@recipt/core/CashRounding";
 import type { PricingError } from "@recipt/core/Error";
+import * as Exchange from "@recipt/core/Exchange";
 import type * as Fx from "@recipt/core/Fx";
 import * as Ledger from "@recipt/core/Ledger";
 import * as Model from "@recipt/core/Model";
 import * as Pipeline from "@recipt/core/Pipeline";
 import * as PriceList from "@recipt/core/PriceList";
+import * as ReceiptText from "@recipt/core/ReceiptText";
 import * as Rule from "@recipt/core/Rule";
+import * as ShiftReport from "@recipt/core/ShiftReport";
 import * as Shipment from "@recipt/core/Shipment";
 import * as Spec from "@recipt/core/Spec";
 import * as Tax from "@recipt/core/Tax";
@@ -297,3 +300,25 @@ export const checkoutWithSettlement = (
   });
 
 export const checkoutWithTenders = checkoutWithSettlement;
+
+export type ReceiptRenderOptions = ReceiptText.RenderOptions;
+
+export type ExchangeInput = Exchange.ExchangeInput;
+
+export type ExchangeOptions = Exchange.ExchangeOptions;
+
+export type ExchangeResult = Exchange.ExchangeResult;
+
+export const exchange = Exchange.evaluateExchange;
+
+export const evaluateExchange = Exchange.evaluateExchange;
+
+export const renderReceipt = ReceiptText.render;
+
+export const renderReceiptText = ReceiptText.render;
+
+export const receiptText = ReceiptText.render;
+
+export const summarizeShift = ShiftReport.summarize;
+
+export const shiftReport = ShiftReport.summarize;

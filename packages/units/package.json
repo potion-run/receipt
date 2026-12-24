@@ -15,6 +15,49 @@
     "./Length": "./src/Length.ts",
     "./Duration": "./src/Duration.ts"
   },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./Unit": {
+        "types": "./dist/Unit.d.ts",
+        "default": "./dist/Unit.js"
+      },
+      "./Quantity": {
+        "types": "./dist/Quantity.d.ts",
+        "default": "./dist/Quantity.js"
+      },
+      "./Rate": {
+        "types": "./dist/Rate.d.ts",
+        "default": "./dist/Rate.js"
+      },
+      "./Count": {
+        "types": "./dist/Count.d.ts",
+        "default": "./dist/Count.js"
+      },
+      "./Mass": {
+        "types": "./dist/Mass.d.ts",
+        "default": "./dist/Mass.js"
+      },
+      "./Volume": {
+        "types": "./dist/Volume.d.ts",
+        "default": "./dist/Volume.js"
+      },
+      "./Length": {
+        "types": "./dist/Length.d.ts",
+        "default": "./dist/Length.js"
+      },
+      "./Duration": {
+        "types": "./dist/Duration.d.ts",
+        "default": "./dist/Duration.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../../tools/build/rewrite-declaration-imports.ts dist"
+  },
   "dependencies": {
     "@recipt/money": "workspace:*",
     "effect": "catalog:"

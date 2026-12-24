@@ -4,6 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "pnpm --filter @recipt/money build && pnpm --filter @recipt/units build && pnpm --filter @recipt/core build && pnpm --filter @recipt/presets build && pnpm --filter @recipt/persistence build",
+    "bench": "vitest bench",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "integrity": "node tools/oxlint/anti-slop/integrity/run.ts",

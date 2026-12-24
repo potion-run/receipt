@@ -1,9 +1,11 @@
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Rational is pinned by the workspace catalog for exact pricing arithmetic
 import * as CashRounding from "@recipt/core/CashRounding";
+import * as Exchange from "@recipt/core/Exchange";
 import * as Ledger from "@recipt/core/Ledger";
 import * as Model from "@recipt/core/Model";
 import * as PriceList from "@recipt/core/PriceList";
 import * as Refund from "@recipt/core/Refund";
+import * as ShiftReport from "@recipt/core/ShiftReport";
 import * as Spec from "@recipt/core/Spec";
 import * as Split from "@recipt/core/Split";
 import * as Tax from "@recipt/core/Tax";
@@ -13,11 +15,11 @@ import type { InvalidAmountError } from "@recipt/money/Error";
 import * as Money from "@recipt/money/Money";
 import * as RestaurantPos from "@recipt/presets/RestaurantPos";
 import * as Count from "@recipt/units/Count";
+import * as Duration from "@recipt/units/Duration";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
-import * as Rational from "effect/Rational";
 
 const formatMoney = (money: Money.Money<string>): Effect.Effect<string, InvalidAmountError> =>
   Effect.map(Money.toDecimal(money), (decimal) => `${money.currency.code} ${decimal}`);
@@ -172,42 +174,14 @@ const program = Effect.gen(function* () {
 
   const settlement = yield* RestaurantPos.settle(receipt, tenders);
 
-  const flattenedLineRows = yield* Effect.forEach(
-    receipt.lines,
-    (line) =>
-      Effect.gen(function* () {
-        const gross = yield* Ledger.lineGross(line);
-        const amount = yield* formatMoney(gross);
-        const head = `${line.name} x ${Rational.format(line.quantity.value)} ${line.quantity.unit.symbol}  ${amount}`;
-
-        const modifiers = yield* Effect.forEach(
-          line.modifiers,
-          (modifier) =>
-            Effect.gen(function* () {
-              const modifierAmount = yield* Ledger.modifierAmount(modifier);
-              const formatted = yield* formatMoney(modifierAmount);
-
-              return `    + ${modifier.name} x ${Rational.format(modifier.quantity.value)}  ${formatted}`;
-            }),
-          { concurrency: 1 },
-        );
-
-        return Array.prepend(modifiers, head);
-      }),
-    { concurrency: 1 },
-  );
-
-  const lineRows = Array.flatten(flattenedLineRows);
-
-  const adjustmentRows = yield* Effect.forEach(
-    receipt.adjustments,
-    (adjustment) =>
-      Effect.gen(function* () {
-        const amount = yield* formatMoney(adjustment.amount);
-
-        return `  discount/${adjustment.lineId ?? "order"}: ${adjustment.label} -${amount}`;
-      }),
-    { concurrency: 1 },
+  const receiptLines = RestaurantPos.renderReceipt(
+    receipt,
+    {
+      width: 42,
+      headerLines: ["Recipt restaurant POS", "Table 4"],
+      footerLines: ["Thank you for dining with us"],
+    },
+    settlement,
   );
 
   const splitRows = yield* Effect.forEach(
@@ -217,6 +191,108 @@ const program = Effect.gen(function* () {
         const amount = yield* formatMoney(split.amount);
 
         return `  ${split.label}: ${amount}`;
+      }),
+    { concurrency: 1 },
+  );
+
+  const replacementState = Model.PricingState.make({
+    currency: CAD,
+    lines: [
+      Model.LineItem.make({
+        id: "replacement-1",
+        name: "Truffle fries",
+        quantity: Count.each(1),
+        unitPrice: friesPrice,
+        modifiers: [],
+        taxCategory: "standard",
+      }),
+    ],
+    adjustments: [],
+    taxLines: [],
+    fees: [],
+    tips: [],
+    rounding: [],
+  });
+
+  const replacementReceipt = yield* RestaurantPos.checkout(replacementState, {
+    taxTable,
+    tipPercent: 18,
+    tipBase: "post-tax",
+  });
+
+  const exchange = yield* RestaurantPos.exchange({
+    returned: receipt,
+    returnedLineIds: ["seat-2-salmon"],
+    replacement: replacementReceipt,
+    restockingFee: Exchange.fixed(cashIncrement, false),
+    issueStoreCredit: true,
+  });
+
+  const payouts = yield* RestaurantPos.distributeTips(
+    receipt.totals.tip,
+    [
+      {
+        staffId: "server-1",
+        role: "server",
+        hoursWorked: Duration.hours(6),
+        weight: 1,
+      },
+      {
+        staffId: "server-2",
+        role: "server",
+        hoursWorked: Duration.hours(5),
+        weight: 1,
+      },
+      {
+        staffId: "bartender-1",
+        role: "bartender",
+        hoursWorked: Duration.hours(4),
+        weight: 1.25,
+      },
+    ],
+    "highest-value",
+  );
+
+  const openingFloat = yield* Money.fromMinorUnits(CAD, 10000n);
+  const payIn = yield* Money.fromMinorUnits(CAD, 2000n);
+  const payOut = yield* Money.fromMinorUnits(CAD, 500n);
+  const cashDrop = yield* Money.fromMinorUnits(CAD, 4000n);
+
+  const drawerEvents: ReadonlyArray<ShiftReport.DrawerEvent> = [
+    ShiftReport.OpeningFloat.make({ id: "opening", amount: openingFloat }),
+    ShiftReport.PayIn.make({ id: "pay-in", amount: payIn }),
+    ShiftReport.PayOut.make({ id: "pay-out", amount: payOut }),
+    ShiftReport.CashDrop.make({ id: "cash-drop", amount: cashDrop }),
+  ];
+
+  const baseShift = yield* RestaurantPos.summarizeShift(
+    ShiftReport.ShiftInput.make({
+      currency: CAD,
+      receipts: [receipt],
+      settlements: [settlement],
+      refunds: [refund],
+      drawerEvents,
+    }),
+  );
+
+  const shift = yield* RestaurantPos.summarizeShift(
+    ShiftReport.ShiftInput.make({
+      currency: CAD,
+      receipts: [receipt],
+      settlements: [settlement],
+      refunds: [refund],
+      drawerEvents,
+      countedCash: baseShift.expectedCashDrawer,
+    }),
+  );
+
+  const payoutRows = yield* Effect.forEach(
+    payouts,
+    (payout) =>
+      Effect.gen(function* () {
+        const amount = yield* formatMoney(payout.amount);
+
+        return `  ${payout.staffId} (${payout.role}): ${amount}`;
       }),
     { concurrency: 1 },
   );
@@ -235,42 +311,48 @@ const program = Effect.gen(function* () {
 
   const hintRows = Array.map(traced.hints, (hint) => `  hint: ${hint}`);
 
-  const grossText = yield* formatMoney(receipt.totals.gross);
-  const discountsText = yield* formatMoney(receipt.totals.discounts);
-  const feesText = yield* formatMoney(receipt.totals.fees);
-  const taxText = yield* formatMoney(receipt.totals.tax);
-  const tipText = yield* formatMoney(receipt.totals.tip);
-  const roundingText = yield* formatMoney(receipt.totals.rounding);
   const totalText = yield* formatMoney(receipt.totals.grandTotal);
+  const tipText = yield* formatMoney(receipt.totals.tip);
   const refundText = yield* formatMoney(refund.amount);
-  const paidText = yield* formatMoney(settlement.amountPaid);
-  const changeText = yield* formatMoney(settlement.changeDue);
-  const balanceText = yield* formatMoney(settlement.balanceDue);
+  const exchangeCreditText = yield* formatMoney(exchange.returnedCredit);
+  const exchangeFeeText = yield* formatMoney(exchange.restockingFee);
+  const exchangeReplacementText = yield* formatMoney(exchange.replacementTotal);
+  const exchangeBalanceText = yield* formatMoney(exchange.netBalanceDue);
+  const exchangeRefundText = yield* formatMoney(exchange.netRefundDue);
+  const exchangeStoreCreditText = yield* formatMoney(exchange.storeCreditIssued);
+  const expectedCashText = yield* formatMoney(shift.expectedCashDrawer);
+  const countedCashText = yield* formatMoney(shift.countedCash);
+  const varianceText = yield* formatMoney(shift.overShortVariance);
 
   const rows = [
-    "Recipt restaurant POS",
-    "---------------------",
-    ...lineRows,
-    ...adjustmentRows,
-    "---------------------",
-    `Gross:          ${grossText}`,
-    `Discounts:     -${discountsText}`,
-    `Service charge:+${feesText}`,
-    `Tax:           +${taxText}`,
-    `Tip (post-tax):+${tipText}`,
-    `Cash rounding: ${roundingText}`,
-    `Total:          ${totalText}`,
-    "---------------------",
+    ...receiptLines,
+    "",
     "Split by seat:",
     ...splitRows,
-    `Split sum:      ${totalText} (balanced)`,
+    `Split sum: ${totalText} (balanced)`,
     `Refund ${refund.lines[0]?.lineId ?? "line"}: ${refundText}`,
-    "---------------------",
+    "",
+    "Exchange:",
+    `Returned credit: ${exchangeCreditText}`,
+    `Restocking fee:  ${exchangeFeeText}`,
+    `Replacement:     ${exchangeReplacementText}`,
+    `Balance due:     ${exchangeBalanceText}`,
+    `Refund due:      ${exchangeRefundText}`,
+    `Store credit:    ${exchangeStoreCreditText}`,
+    "",
+    "Tip pool:",
+    ...payoutRows,
+    `Tip pool total: ${tipText}`,
+    "",
+    "Shift report:",
+    `Receipts: ${shift.receiptCount}, settlements: ${shift.settlementCount}, refunds: ${shift.refundCount}`,
+    `Expected cash drawer: ${expectedCashText}`,
+    `Counted cash: ${countedCashText}`,
+    `Over/short variance: ${varianceText}`,
+    "",
     "Rule trace:",
     ...traceRows,
     ...hintRows,
-    "---------------------",
-    `Settlement paid: ${paidText}, change: ${changeText}, balance: ${balanceText}`,
   ];
 
   yield* Effect.sync(() => {
