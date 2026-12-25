@@ -12,14 +12,7 @@ import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 
-const PACKAGE_NAMES: ReadonlyArray<string> = [
-  "@recipt/money",
-  "@recipt/units",
-  "@recipt/core",
-  "@recipt/presets",
-  "@recipt/persistence",
-  "@recipt/printer",
-];
+const PACKAGE_NAMES: ReadonlyArray<string> = ["@potion.run/receipt"];
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 

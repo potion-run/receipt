@@ -1,26 +1,29 @@
-# recipt
+# @potion.run/receipt
 
-Composable, Effect v4-native pricing and commerce equations for e-commerce and Point of Sale. Exact `bigint` money, exact rational quantities and rates, immutable typed pricing rules, explainable receipts, and optional storage adapters.
+Composable, Effect v4-native pricing, commerce equations, and thermal receipt printing for e-commerce and Point of Sale. Exact `bigint` money, exact rational quantities and rates, immutable typed pricing rules, explainable receipts, ESC/POS & StarPRNT encoders, and optional storage adapters.
 
-## Packages
+## Package & Subpaths
 
-| Package                    | README                                                    | What it provides                                                                                                                                                          |
-| -------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@recipt/money`            | [packages/money/README.md](packages/money/README.md)      | Effect-native `Money<C>`, bundled currency modules, explicit rounding, penny-exact allocation, FX conversion, and locale-aware formatting                                  |
-| `@recipt/units`            | [packages/units/README.md](packages/units/README.md)      | Dimensioned `Quantity` (`Count`, `Mass`, `Volume`, `Length`, `Duration`) and exact `Rate` (`per` / `at`) backed by `effect/Rational`                                      |
-| `@recipt/core`             | [packages/core/README.md](packages/core/README.md)        | Pricing models, composable rules and pipelines, discounts, tax, fees, shipping, promotions, splits, refunds, exchanges, tenders, tips, shifts, accounting, receipt rendering |
-| `@recipt/presets`          | [packages/presets/README.md](packages/presets/README.md)  | `Ecommerce`, `RetailPos`, and `RestaurantPos` pipelines composed solely from `@recipt/core`                                                                               |
-| `@recipt/persistence`      | [packages/persistence/README.md](packages/persistence/README.md) | Optional `CheckStore` and `ReceiptStore` ports with memory and SQL layers, plus a persisted `CachedPriceBook`                                                             |
+Published as a single tree-shakeable package (`@potion.run/receipt` in [`packages/receipt`](packages/receipt/README.md)) modeled after Effect v4:
+
+| Subpath                              | What it provides                                                                                                                                                          |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@potion.run/receipt/<Module>`       | Core pricing models, composable rules and pipelines, discounts, tax, fees, shipping, promotions, splits, refunds, exchanges, tenders, tips, shifts, accounting, receipt rendering |
+| `@potion.run/receipt/money/*`        | Effect-native `Money<C>`, bundled currency modules (`money/currencies/*`), explicit rounding, penny-exact allocation, FX conversion, and locale-aware formatting          |
+| `@potion.run/receipt/units/*`        | Dimensioned `Quantity` (`Count`, `Mass`, `Volume`, `Length`, `Duration`) and exact `Rate` (`per` / `at`) backed by `effect/Rational`                                      |
+| `@potion.run/receipt/presets/*`      | `Ecommerce`, `RetailPos`, and `RestaurantPos` pipelines composed solely from core                                                                                         |
+| `@potion.run/receipt/printer/*`      | Composable receipt `Doc` AST, pure ESC/POS & StarPRNT byte encoders, SVG/text previewers, router, and pluggable transports (`Memory`, `Tcp`, `WebSerial`, `WebUsb`)       |
+| `@potion.run/receipt/persistence/*`  | Optional `CheckStore` and `ReceiptStore` ports with memory and SQL layers, plus a persisted `CachedPriceBook`                                                             |
 
 ## Quick start
 
 ```ts
-import * as Ecommerce from "@recipt/presets/Ecommerce";
-import * as Model from "@recipt/core/Model";
-import * as Tax from "@recipt/core/Tax";
-import * as Count from "@recipt/units/Count";
-import * as Money from "@recipt/money/Money";
-import { USD } from "@recipt/money/currencies/USD";
+import * as Model from "@potion.run/receipt/Model";
+import * as Tax from "@potion.run/receipt/Tax";
+import { USD } from "@potion.run/receipt/money/currencies/USD";
+import * as Money from "@potion.run/receipt/money/Money";
+import * as Ecommerce from "@potion.run/receipt/presets/Ecommerce";
+import * as Count from "@potion.run/receipt/units/Count";
 import * as Effect from "effect/Effect";
 
 const program = Effect.gen(function* () {
@@ -69,7 +72,7 @@ Runnable full flows live in [`examples/ecommerce-checkout/src/main.ts`](examples
 ## Gates
 
 ```sh
-pnpm build && pnpm format:check && pnpm typecheck && pnpm lint && pnpm integrity && pnpm test
+pnpm build && pnpm format:check && pnpm typecheck && pnpm lint && pnpm integrity && pnpm test && pnpm verify:pack
 ```
 
 `pnpm vendor:agent-sources` mirrors the reference sources under `.agent_sources/`.

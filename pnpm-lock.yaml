@@ -284,109 +284,27 @@ importers:
 
   examples/ecommerce-checkout:
     dependencies:
-      '@recipt/core':
+      '@potion.run/receipt':
         specifier: workspace:*
-        version: link:../../packages/core
-      '@recipt/money':
-        specifier: workspace:*
-        version: link:../../packages/money
-      '@recipt/presets':
-        specifier: workspace:*
-        version: link:../../packages/presets
-      '@recipt/units':
-        specifier: workspace:*
-        version: link:../../packages/units
+        version: link:../../packages/receipt
       effect:
         specifier: 'catalog:'
         version: 4.2.1
 
   examples/restaurant-pos:
     dependencies:
-      '@recipt/core':
+      '@potion.run/receipt':
         specifier: workspace:*
-        version: link:../../packages/core
-      '@recipt/money':
-        specifier: workspace:*
-        version: link:../../packages/money
-      '@recipt/presets':
-        specifier: workspace:*
-        version: link:../../packages/presets
-      '@recipt/units':
-        specifier: workspace:*
-        version: link:../../packages/units
+        version: link:../../packages/receipt
       effect:
         specifier: 'catalog:'
         version: 4.2.1
 
-  packages/core:
-    dependencies:
-      '@recipt/money':
-        specifier: workspace:*
-        version: link:../money
-      '@recipt/units':
-        specifier: workspace:*
-        version: link:../units
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.1
-
-  packages/money:
-    dependencies:
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.1
-
-  packages/persistence:
-    dependencies:
-      '@recipt/core':
-        specifier: workspace:*
-        version: link:../core
-      '@recipt/money':
-        specifier: workspace:*
-        version: link:../money
-      '@recipt/units':
-        specifier: workspace:*
-        version: link:../units
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.1
+  packages/receipt:
     devDependencies:
       '@effect/sql-sqlite-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)
-
-  packages/presets:
-    dependencies:
-      '@recipt/core':
-        specifier: workspace:*
-        version: link:../core
-      '@recipt/money':
-        specifier: workspace:*
-        version: link:../money
-      '@recipt/units':
-        specifier: workspace:*
-        version: link:../units
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.1
-
-  packages/printer:
-    dependencies:
-      '@recipt/core':
-        specifier: workspace:*
-        version: link:../core
-      '@recipt/money':
-        specifier: workspace:*
-        version: link:../money
-      effect:
-        specifier: 'catalog:'
-        version: 4.2.1
-
-  packages/units:
-    dependencies:
-      '@recipt/money':
-        specifier: workspace:*
-        version: link:../money
       effect:
         specifier: 'catalog:'
         version: 4.2.1

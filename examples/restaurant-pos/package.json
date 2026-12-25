@@ -7,10 +7,7 @@
     "start": "node src/main.ts"
   },
   "dependencies": {
-    "@recipt/core": "workspace:*",
-    "@recipt/money": "workspace:*",
-    "@recipt/presets": "workspace:*",
-    "@recipt/units": "workspace:*",
+    "@potion.run/receipt": "workspace:*",
     "effect": "catalog:"
   }
 }

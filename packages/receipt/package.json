@@ -1,0 +1,424 @@
+{
+  "name": "@potion.run/receipt",
+  "version": "0.1.0",
+  "description": "Composable, Effect v4-native pricing, commerce equations, and thermal receipt printing.",
+  "keywords": [
+    "commerce",
+    "effect",
+    "escpos",
+    "money",
+    "pos",
+    "pricing",
+    "receipt",
+    "starprnt",
+    "tax",
+    "typescript",
+    "units"
+  ],
+  "homepage": "https://github.com/potion-run/receipt#readme",
+  "bugs": {
+    "url": "https://github.com/potion-run/receipt/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/potion-run/receipt.git",
+    "directory": "packages/receipt"
+  },
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Accounting": "./src/Accounting.ts",
+    "./Bundle": "./src/Bundle.ts",
+    "./CashRounding": "./src/CashRounding.ts",
+    "./Deposit": "./src/Deposit.ts",
+    "./Diff": "./src/Diff.ts",
+    "./Discount": "./src/Discount.ts",
+    "./Error": "./src/Error.ts",
+    "./Exchange": "./src/Exchange.ts",
+    "./Fee": "./src/Fee.ts",
+    "./Fx": "./src/Fx.ts",
+    "./Ledger": "./src/Ledger.ts",
+    "./Loyalty": "./src/Loyalty.ts",
+    "./Marketplace": "./src/Marketplace.ts",
+    "./Model": "./src/Model.ts",
+    "./Pipeline": "./src/Pipeline.ts",
+    "./PriceList": "./src/PriceList.ts",
+    "./PromoSolver": "./src/PromoSolver.ts",
+    "./ReceiptText": "./src/ReceiptText.ts",
+    "./Refund": "./src/Refund.ts",
+    "./Rule": "./src/Rule.ts",
+    "./Service": "./src/Service.ts",
+    "./ShiftReport": "./src/ShiftReport.ts",
+    "./Shipment": "./src/Shipment.ts",
+    "./Spec": "./src/Spec.ts",
+    "./Split": "./src/Split.ts",
+    "./Subscription": "./src/Subscription.ts",
+    "./Tax": "./src/Tax.ts",
+    "./Tender": "./src/Tender.ts",
+    "./Tip": "./src/Tip.ts",
+    "./TipPool": "./src/TipPool.ts",
+    "./Trace": "./src/Trace.ts",
+    "./money": "./src/money/index.ts",
+    "./money/Allocate": "./src/money/Allocate.ts",
+    "./money/Convert": "./src/money/Convert.ts",
+    "./money/Currency": "./src/money/Currency.ts",
+    "./money/Error": "./src/money/Error.ts",
+    "./money/Format": "./src/money/Format.ts",
+    "./money/Money": "./src/money/Money.ts",
+    "./money/Rounding": "./src/money/Rounding.ts",
+    "./money/currencies/*": "./src/money/currencies/*.ts",
+    "./units": "./src/units/index.ts",
+    "./units/Count": "./src/units/Count.ts",
+    "./units/Duration": "./src/units/Duration.ts",
+    "./units/Length": "./src/units/Length.ts",
+    "./units/Mass": "./src/units/Mass.ts",
+    "./units/Quantity": "./src/units/Quantity.ts",
+    "./units/Rate": "./src/units/Rate.ts",
+    "./units/Unit": "./src/units/Unit.ts",
+    "./units/Volume": "./src/units/Volume.ts",
+    "./presets": "./src/presets/index.ts",
+    "./presets/Ecommerce": "./src/presets/Ecommerce.ts",
+    "./presets/RestaurantPos": "./src/presets/RestaurantPos.ts",
+    "./presets/RetailPos": "./src/presets/RetailPos.ts",
+    "./printer": "./src/printer/index.ts",
+    "./printer/Doc": "./src/printer/Doc.ts",
+    "./printer/Error": "./src/printer/Error.ts",
+    "./printer/EscPos": "./src/printer/EscPos.ts",
+    "./printer/Router": "./src/printer/Router.ts",
+    "./printer/StarPrnt": "./src/printer/StarPrnt.ts",
+    "./printer/Svg": "./src/printer/Svg.ts",
+    "./printer/Text": "./src/printer/Text.ts",
+    "./printer/Transport": "./src/printer/Transport.ts",
+    "./printer/transport/Memory": "./src/printer/transport/Memory.ts",
+    "./printer/transport/Tcp": "./src/printer/transport/Tcp.ts",
+    "./printer/transport/WebSerial": "./src/printer/transport/WebSerial.ts",
+    "./printer/transport/WebUsb": "./src/printer/transport/WebUsb.ts",
+    "./persistence": "./src/persistence/index.ts",
+    "./persistence/CachedPriceBook": "./src/persistence/CachedPriceBook.ts",
+    "./persistence/CheckStore": "./src/persistence/CheckStore.ts",
+    "./persistence/Memory": "./src/persistence/Memory.ts",
+    "./persistence/ReceiptStore": "./src/persistence/ReceiptStore.ts",
+    "./persistence/Sql": "./src/persistence/Sql.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./Accounting": {
+        "types": "./dist/Accounting.d.ts",
+        "default": "./dist/Accounting.js"
+      },
+      "./Bundle": {
+        "types": "./dist/Bundle.d.ts",
+        "default": "./dist/Bundle.js"
+      },
+      "./CashRounding": {
+        "types": "./dist/CashRounding.d.ts",
+        "default": "./dist/CashRounding.js"
+      },
+      "./Deposit": {
+        "types": "./dist/Deposit.d.ts",
+        "default": "./dist/Deposit.js"
+      },
+      "./Diff": {
+        "types": "./dist/Diff.d.ts",
+        "default": "./dist/Diff.js"
+      },
+      "./Discount": {
+        "types": "./dist/Discount.d.ts",
+        "default": "./dist/Discount.js"
+      },
+      "./Error": {
+        "types": "./dist/Error.d.ts",
+        "default": "./dist/Error.js"
+      },
+      "./Exchange": {
+        "types": "./dist/Exchange.d.ts",
+        "default": "./dist/Exchange.js"
+      },
+      "./Fee": {
+        "types": "./dist/Fee.d.ts",
+        "default": "./dist/Fee.js"
+      },
+      "./Fx": {
+        "types": "./dist/Fx.d.ts",
+        "default": "./dist/Fx.js"
+      },
+      "./Ledger": {
+        "types": "./dist/Ledger.d.ts",
+        "default": "./dist/Ledger.js"
+      },
+      "./Loyalty": {
+        "types": "./dist/Loyalty.d.ts",
+        "default": "./dist/Loyalty.js"
+      },
+      "./Marketplace": {
+        "types": "./dist/Marketplace.d.ts",
+        "default": "./dist/Marketplace.js"
+      },
+      "./Model": {
+        "types": "./dist/Model.d.ts",
+        "default": "./dist/Model.js"
+      },
+      "./Pipeline": {
+        "types": "./dist/Pipeline.d.ts",
+        "default": "./dist/Pipeline.js"
+      },
+      "./PriceList": {
+        "types": "./dist/PriceList.d.ts",
+        "default": "./dist/PriceList.js"
+      },
+      "./PromoSolver": {
+        "types": "./dist/PromoSolver.d.ts",
+        "default": "./dist/PromoSolver.js"
+      },
+      "./ReceiptText": {
+        "types": "./dist/ReceiptText.d.ts",
+        "default": "./dist/ReceiptText.js"
+      },
+      "./Refund": {
+        "types": "./dist/Refund.d.ts",
+        "default": "./dist/Refund.js"
+      },
+      "./Rule": {
+        "types": "./dist/Rule.d.ts",
+        "default": "./dist/Rule.js"
+      },
+      "./Service": {
+        "types": "./dist/Service.d.ts",
+        "default": "./dist/Service.js"
+      },
+      "./ShiftReport": {
+        "types": "./dist/ShiftReport.d.ts",
+        "default": "./dist/ShiftReport.js"
+      },
+      "./Shipment": {
+        "types": "./dist/Shipment.d.ts",
+        "default": "./dist/Shipment.js"
+      },
+      "./Spec": {
+        "types": "./dist/Spec.d.ts",
+        "default": "./dist/Spec.js"
+      },
+      "./Split": {
+        "types": "./dist/Split.d.ts",
+        "default": "./dist/Split.js"
+      },
+      "./Subscription": {
+        "types": "./dist/Subscription.d.ts",
+        "default": "./dist/Subscription.js"
+      },
+      "./Tax": {
+        "types": "./dist/Tax.d.ts",
+        "default": "./dist/Tax.js"
+      },
+      "./Tender": {
+        "types": "./dist/Tender.d.ts",
+        "default": "./dist/Tender.js"
+      },
+      "./Tip": {
+        "types": "./dist/Tip.d.ts",
+        "default": "./dist/Tip.js"
+      },
+      "./TipPool": {
+        "types": "./dist/TipPool.d.ts",
+        "default": "./dist/TipPool.js"
+      },
+      "./Trace": {
+        "types": "./dist/Trace.d.ts",
+        "default": "./dist/Trace.js"
+      },
+      "./money": {
+        "types": "./dist/money/index.d.ts",
+        "default": "./dist/money/index.js"
+      },
+      "./money/Allocate": {
+        "types": "./dist/money/Allocate.d.ts",
+        "default": "./dist/money/Allocate.js"
+      },
+      "./money/Convert": {
+        "types": "./dist/money/Convert.d.ts",
+        "default": "./dist/money/Convert.js"
+      },
+      "./money/Currency": {
+        "types": "./dist/money/Currency.d.ts",
+        "default": "./dist/money/Currency.js"
+      },
+      "./money/Error": {
+        "types": "./dist/money/Error.d.ts",
+        "default": "./dist/money/Error.js"
+      },
+      "./money/Format": {
+        "types": "./dist/money/Format.d.ts",
+        "default": "./dist/money/Format.js"
+      },
+      "./money/Money": {
+        "types": "./dist/money/Money.d.ts",
+        "default": "./dist/money/Money.js"
+      },
+      "./money/Rounding": {
+        "types": "./dist/money/Rounding.d.ts",
+        "default": "./dist/money/Rounding.js"
+      },
+      "./money/currencies/*": {
+        "types": "./dist/money/currencies/*.d.ts",
+        "default": "./dist/money/currencies/*.js"
+      },
+      "./units": {
+        "types": "./dist/units/index.d.ts",
+        "default": "./dist/units/index.js"
+      },
+      "./units/Count": {
+        "types": "./dist/units/Count.d.ts",
+        "default": "./dist/units/Count.js"
+      },
+      "./units/Duration": {
+        "types": "./dist/units/Duration.d.ts",
+        "default": "./dist/units/Duration.js"
+      },
+      "./units/Length": {
+        "types": "./dist/units/Length.d.ts",
+        "default": "./dist/units/Length.js"
+      },
+      "./units/Mass": {
+        "types": "./dist/units/Mass.d.ts",
+        "default": "./dist/units/Mass.js"
+      },
+      "./units/Quantity": {
+        "types": "./dist/units/Quantity.d.ts",
+        "default": "./dist/units/Quantity.js"
+      },
+      "./units/Rate": {
+        "types": "./dist/units/Rate.d.ts",
+        "default": "./dist/units/Rate.js"
+      },
+      "./units/Unit": {
+        "types": "./dist/units/Unit.d.ts",
+        "default": "./dist/units/Unit.js"
+      },
+      "./units/Volume": {
+        "types": "./dist/units/Volume.d.ts",
+        "default": "./dist/units/Volume.js"
+      },
+      "./presets": {
+        "types": "./dist/presets/index.d.ts",
+        "default": "./dist/presets/index.js"
+      },
+      "./presets/Ecommerce": {
+        "types": "./dist/presets/Ecommerce.d.ts",
+        "default": "./dist/presets/Ecommerce.js"
+      },
+      "./presets/RestaurantPos": {
+        "types": "./dist/presets/RestaurantPos.d.ts",
+        "default": "./dist/presets/RestaurantPos.js"
+      },
+      "./presets/RetailPos": {
+        "types": "./dist/presets/RetailPos.d.ts",
+        "default": "./dist/presets/RetailPos.js"
+      },
+      "./printer": {
+        "types": "./dist/printer/index.d.ts",
+        "default": "./dist/printer/index.js"
+      },
+      "./printer/Doc": {
+        "types": "./dist/printer/Doc.d.ts",
+        "default": "./dist/printer/Doc.js"
+      },
+      "./printer/Error": {
+        "types": "./dist/printer/Error.d.ts",
+        "default": "./dist/printer/Error.js"
+      },
+      "./printer/EscPos": {
+        "types": "./dist/printer/EscPos.d.ts",
+        "default": "./dist/printer/EscPos.js"
+      },
+      "./printer/Router": {
+        "types": "./dist/printer/Router.d.ts",
+        "default": "./dist/printer/Router.js"
+      },
+      "./printer/StarPrnt": {
+        "types": "./dist/printer/StarPrnt.d.ts",
+        "default": "./dist/printer/StarPrnt.js"
+      },
+      "./printer/Svg": {
+        "types": "./dist/printer/Svg.d.ts",
+        "default": "./dist/printer/Svg.js"
+      },
+      "./printer/Text": {
+        "types": "./dist/printer/Text.d.ts",
+        "default": "./dist/printer/Text.js"
+      },
+      "./printer/Transport": {
+        "types": "./dist/printer/Transport.d.ts",
+        "default": "./dist/printer/Transport.js"
+      },
+      "./printer/transport/Memory": {
+        "types": "./dist/printer/transport/Memory.d.ts",
+        "default": "./dist/printer/transport/Memory.js"
+      },
+      "./printer/transport/Tcp": {
+        "types": "./dist/printer/transport/Tcp.d.ts",
+        "default": "./dist/printer/transport/Tcp.js"
+      },
+      "./printer/transport/WebSerial": {
+        "types": "./dist/printer/transport/WebSerial.d.ts",
+        "default": "./dist/printer/transport/WebSerial.js"
+      },
+      "./printer/transport/WebUsb": {
+        "types": "./dist/printer/transport/WebUsb.d.ts",
+        "default": "./dist/printer/transport/WebUsb.js"
+      },
+      "./persistence": {
+        "types": "./dist/persistence/index.d.ts",
+        "default": "./dist/persistence/index.js"
+      },
+      "./persistence/CachedPriceBook": {
+        "types": "./dist/persistence/CachedPriceBook.d.ts",
+        "default": "./dist/persistence/CachedPriceBook.js"
+      },
+      "./persistence/CheckStore": {
+        "types": "./dist/persistence/CheckStore.d.ts",
+        "default": "./dist/persistence/CheckStore.js"
+      },
+      "./persistence/Memory": {
+        "types": "./dist/persistence/Memory.d.ts",
+        "default": "./dist/persistence/Memory.js"
+      },
+      "./persistence/ReceiptStore": {
+        "types": "./dist/persistence/ReceiptStore.d.ts",
+        "default": "./dist/persistence/ReceiptStore.js"
+      },
+      "./persistence/Sql": {
+        "types": "./dist/persistence/Sql.d.ts",
+        "default": "./dist/persistence/Sql.js"
+      }
+    },
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "formal:check": "tla formal/check-lifecycle.model.ts -noTE",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../../tools/build/rewrite-declaration-imports.ts dist",
+    "prepublishOnly": "pnpm run build"
+  },
+  "devDependencies": {
+    "@effect/sql-sqlite-node": "catalog:",
+    "effect": "catalog:"
+  },
+  "peerDependencies": {
+    "effect": "catalog:"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

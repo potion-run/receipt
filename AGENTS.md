@@ -4,12 +4,13 @@ A pnpm monorepo built on Effect v4 (`effect` catalog pin) for composable pricing
 
 ## Layout & Boundaries
 
-- `packages/money` (`@recipt/money`) — Effect-native Dinero.js port (`Money`, `Currency`, `allocate`, rounding, FX). Leaf package.
-- `packages/units` (`@recipt/units`) — Exact commerce `Quantity` & `Rate` (`per`/`at`, `effect/Rational`). Depends only on `effect` and `@recipt/money`.
-- `packages/core` (`@recipt/core`) — Pricing models, rules, pipelines, tax/discount/fee primitives, immutable `ReceiptSnapshot`. Pure & storage-agnostic.
-- `packages/presets` (`@recipt/presets`) — E-commerce, Retail POS, and Restaurant POS pipelines built solely from `@recipt/core`.
-- `packages/printer` (`@recipt/printer`) — Composable receipt `Doc` AST, pure ESC/POS & StarPRNT byte encoders, SVG/text previewers, and pluggable `PrinterTransport` adapters.
-- `packages/persistence` (`@recipt/persistence`) — Optional store ports & adapters.
+- `packages/receipt` (`@potion.run/receipt`) — Unified, tree-shakeable package modeled after Effect v4's `packages/effect`, with domain boundaries enforced via `oxlint.config.ts`:
+  - `src/*.ts` (`@potion.run/receipt/*`) — Core pricing models, rules, pipelines, tax/discount/fee primitives, immutable `ReceiptSnapshot`. Pure & storage-agnostic.
+  - `src/money/` (`@potion.run/receipt/money/*`) — Effect-native Dinero.js port (`Money`, `Currency`, `allocate`, rounding, FX). Leaf domain.
+  - `src/units/` (`@potion.run/receipt/units/*`) — Exact commerce `Quantity` & `Rate` (`per`/`at`, `effect/Rational`). Depends only on `effect` and `money`.
+  - `src/presets/` (`@potion.run/receipt/presets/*`) — E-commerce, Retail POS, and Restaurant POS pipelines built solely from core.
+  - `src/printer/` (`@potion.run/receipt/printer/*`) — Composable receipt `Doc` AST, pure ESC/POS & StarPRNT byte encoders, SVG/text previewers, and pluggable `PrinterTransport` adapters.
+  - `src/persistence/` (`@potion.run/receipt/persistence/*`) — Optional store ports & adapters.
 - `examples/*` — Runnable usage examples.
 
 ## Docs

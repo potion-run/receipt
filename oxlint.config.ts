@@ -215,7 +215,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["packages/money/src/**"],
+      files: ["packages/receipt/src/money/*.ts"],
       rules: {
         "eslint/no-restricted-imports": [
           "error",
@@ -227,9 +227,10 @@ export default defineConfig({
                   "Import from tree-shakeable subpaths (e.g. 'effect/BigDecimal', 'effect/Schema') instead of the root 'effect' barrel.",
               },
               {
-                regex: "^(@recipt/(units|core|presets|persistence)|effect/(sql|persistence))(/|$)",
+                regex:
+                  "^(\\.\\./|@potion\\.run/receipt/(units|presets|printer|persistence|[A-Z])|effect/(sql|persistence)(/|$))",
                 message:
-                  "@recipt/money is a leaf package and must not depend on higher layers or persistence.",
+                  "money is a leaf domain and must not depend on units, core, presets, printer, or persistence.",
               },
             ],
           },
@@ -237,7 +238,30 @@ export default defineConfig({
       },
     },
     {
-      files: ["packages/units/src/**"],
+      files: ["packages/receipt/src/money/currencies/*.ts"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                regex: "^effect$",
+                message:
+                  "Import from tree-shakeable subpaths (e.g. 'effect/BigDecimal', 'effect/Schema') instead of the root 'effect' barrel.",
+              },
+              {
+                regex:
+                  "^(\\.\\./\\.\\./|@potion\\.run/receipt/(units|presets|printer|persistence|[A-Z])|effect/(sql|persistence)(/|$))",
+                message:
+                  "money is a leaf domain and must not depend on units, core, presets, printer, or persistence.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ["packages/receipt/src/units/**"],
       rules: {
         "eslint/no-restricted-imports": [
           "error",
@@ -249,9 +273,10 @@ export default defineConfig({
                   "Import from tree-shakeable subpaths (e.g. 'effect/Rational') instead of the root 'effect' barrel.",
               },
               {
-                regex: "^(@recipt/(core|presets|persistence)|effect/(sql|persistence))(/|$)",
+                regex:
+                  "^(\\.\\./(presets|printer|persistence|[A-Z])|@potion\\.run/receipt/(presets|printer|persistence|[A-Z])|effect/(sql|persistence)(/|$))",
                 message:
-                  "@recipt/units must only depend on effect and @recipt/money, never higher layers or persistence.",
+                  "units must only depend on effect and money, never core, presets, printer, or persistence.",
               },
             ],
           },
@@ -259,7 +284,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["packages/core/src/**"],
+      files: ["packages/receipt/src/*.ts"],
       rules: {
         "eslint/no-restricted-imports": [
           "error",
@@ -271,9 +296,10 @@ export default defineConfig({
                   "Import from tree-shakeable subpaths (e.g. 'effect/Effect') instead of the root 'effect' barrel.",
               },
               {
-                regex: "^(@recipt/(presets|persistence)|effect/(sql|persistence))(/|$)",
+                regex:
+                  "^(\\./(presets|printer|persistence)(/|$)|@potion\\.run/receipt/(presets|printer|persistence)(/|$)|effect/(sql|persistence)(/|$))",
                 message:
-                  "@recipt/core must stay pure and storage-agnostic; never import presets or persistence/sql.",
+                  "core modules must stay pure and storage-agnostic; never import presets, printer, or persistence/sql.",
               },
             ],
           },
@@ -281,7 +307,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["packages/presets/src/**"],
+      files: ["packages/receipt/src/presets/**"],
       rules: {
         "eslint/no-restricted-imports": [
           "error",
@@ -293,8 +319,9 @@ export default defineConfig({
                   "Import from tree-shakeable subpaths (e.g. 'effect/Effect') instead of the root 'effect' barrel.",
               },
               {
-                regex: "^(@recipt/persistence|effect/(sql|persistence))(/|$)",
-                message: "@recipt/presets must remain storage-agnostic.",
+                regex:
+                  "^(\\.\\./persistence(/|$)|@potion\\.run/receipt/persistence(/|$)|effect/(sql|persistence)(/|$))",
+                message: "presets must remain storage-agnostic.",
               },
             ],
           },
@@ -302,7 +329,7 @@ export default defineConfig({
       },
     },
     {
-      files: ["packages/printer/src/**"],
+      files: ["packages/receipt/src/printer/**"],
       rules: {
         "eslint/no-restricted-imports": [
           "error",
@@ -314,8 +341,9 @@ export default defineConfig({
                   "Import from tree-shakeable subpaths (e.g. 'effect/Effect') instead of the root 'effect' barrel.",
               },
               {
-                regex: "^(@recipt/(presets|persistence)|effect/(sql|persistence))(/|$)",
-                message: "@recipt/printer must not depend on presets or persistence/sql.",
+                regex:
+                  "^(\\.\\./(presets|persistence)(/|$)|@potion\\.run/receipt/(presets|persistence)(/|$)|effect/(sql|persistence)(/|$))",
+                message: "printer must not depend on presets or persistence/sql.",
               },
             ],
           },
