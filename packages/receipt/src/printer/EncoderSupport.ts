@@ -1086,6 +1086,7 @@ const barcodeErrorMessage = (error: BarcodeError): string =>
         `${value.symbology} check digit is invalid (expected ${value.expected}, got ${value.actual})`,
     ),
     Match.tag("QrCapacityError", (value) => value.reason),
+    Match.tag("InvalidGs1DataError", (value) => value.reason),
     Match.exhaustive,
   );
 

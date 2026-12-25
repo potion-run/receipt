@@ -24,4 +24,17 @@ export class QrCapacityError extends Schema.TaggedError<
   reason: Schema.String,
 }) {}
 
-export type BarcodeError = InvalidBarcodeDataError | InvalidCheckDigitError | QrCapacityError;
+export class InvalidGs1DataError extends Schema.TaggedError<
+  InvalidGs1DataError,
+  { readonly brand: unique symbol }
+>()("InvalidGs1DataError", {
+  reason: Schema.String,
+  ai: Schema.optionalKey(Schema.String),
+  position: Schema.optionalKey(Schema.Int),
+}) {}
+
+export type BarcodeError =
+  | InvalidBarcodeDataError
+  | InvalidCheckDigitError
+  | QrCapacityError
+  | InvalidGs1DataError;

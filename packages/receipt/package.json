@@ -36,6 +36,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./Accounting": "./src/Accounting.ts",
+    "./BarcodeScan": "./src/BarcodeScan.ts",
     "./Bundle": "./src/Bundle.ts",
     "./CashRounding": "./src/CashRounding.ts",
     "./Deposit": "./src/Deposit.ts",
@@ -82,6 +83,7 @@
     "./barcode/Ean13": "./src/barcode/Ean13.ts",
     "./barcode/Ean8": "./src/barcode/Ean8.ts",
     "./barcode/Error": "./src/barcode/Error.ts",
+    "./barcode/Gs1": "./src/barcode/Gs1.ts",
     "./barcode/Itf14": "./src/barcode/Itf14.ts",
     "./barcode/Model": "./src/barcode/Model.ts",
     "./barcode/Qr": "./src/barcode/Qr.ts",
@@ -129,6 +131,10 @@
       "./Accounting": {
         "types": "./dist/Accounting.d.ts",
         "default": "./dist/Accounting.js"
+      },
+      "./BarcodeScan": {
+        "types": "./dist/BarcodeScan.d.ts",
+        "default": "./dist/BarcodeScan.js"
       },
       "./Bundle": {
         "types": "./dist/Bundle.d.ts",
@@ -313,6 +319,10 @@
       "./barcode/Error": {
         "types": "./dist/barcode/Error.d.ts",
         "default": "./dist/barcode/Error.js"
+      },
+      "./barcode/Gs1": {
+        "types": "./dist/barcode/Gs1.d.ts",
+        "default": "./dist/barcode/Gs1.js"
       },
       "./barcode/Itf14": {
         "types": "./dist/barcode/Itf14.d.ts",

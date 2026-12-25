@@ -2,6 +2,8 @@
 
 export * as Accounting from "./Accounting.ts";
 
+export * as BarcodeScan from "./BarcodeScan.ts";
+
 export * as Bundle from "./Bundle.ts";
 
 export * as CashRounding from "./CashRounding.ts";

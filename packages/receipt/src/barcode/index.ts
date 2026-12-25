@@ -10,6 +10,8 @@ export * as Ean8 from "./Ean8.ts";
 
 export * as Error from "./Error.ts";
 
+export * as Gs1 from "./Gs1.ts";
+
 export * as Itf14 from "./Itf14.ts";
 
 export * as Model from "./Model.ts";
