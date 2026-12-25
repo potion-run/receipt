@@ -1,6 +1,7 @@
 import * as Array from "effect/Array";
 import * as Str from "effect/String";
 import { describe, expect, it } from "vitest";
+import * as CheckDigit from "../../src/barcode/CheckDigit.ts";
 import * as Doc from "../../src/printer/Doc.ts";
 import * as Svg from "../../src/printer/Svg.ts";
 import * as Text from "../../src/printer/Text.ts";
@@ -26,7 +27,7 @@ const fullDocument = (): Doc.Doc =>
     Doc.doubleSize(Doc.line("Double")),
     Doc.style(Doc.line("Invert"), { invert: true }),
     Doc.vsep([Doc.line("Nested one"), Doc.line("Nested two")]),
-    Doc.barcode("123456789012", { symbology: "ean13", height: 40, showText: true }),
+    Doc.barcode("1234567890128", { symbology: "ean13", height: 40, showText: true }),
     Doc.qrCode("https://example.com/r/42", { size: 4, errorCorrection: "M" }),
     Doc.rasterImage({ width: 2, height: 2, pixels: [1, 0, 0, 1] }),
     Doc.cut("partial"),
@@ -38,6 +39,12 @@ const generatedDocuments = (): ReadonlyArray<Doc.Doc> =>
   Array.map([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], (seed) => {
     const longWord = Str.repeat("x", 10 + seed * 3);
     const markerData = `DATA-${seed}-${Str.repeat("y", seed + 4)}`;
+    const upcPayload = Str.padStart(`${seed + 1}`, 11, "0");
+
+    const barcodeDocument =
+      seed % 2 === 0
+        ? Doc.barcode(markerData, { symbology: "code128" })
+        : Doc.barcode(CheckDigit.ensureGtinCheckDigit(upcPayload), { symbology: "upca" });
 
     return Doc.vsep([
       Doc.line(`${seed}: ${longWord} trailing text with spaces and <xml> & "quotes"`),
@@ -51,7 +58,7 @@ const generatedDocuments = (): ReadonlyArray<Doc.Doc> =>
       Doc.rule(seed % 2 === 0 ? "=" : "*="),
       Doc.center(Doc.bold(Doc.line(`centered ${longWord}`))),
       Doc.feed(seed % 3),
-      Doc.barcode(markerData, { symbology: seed % 2 === 0 ? "code128" : "upca" }),
+      barcodeDocument,
       Doc.qrCode(`https://example.com/${markerData}`, { size: 2 + (seed % 4) }),
       Doc.rasterImage({ width: seed + 1, height: seed + 2, pixels: [1, 0] }),
       seed % 3 === 0 ? Doc.cut("full") : Doc.empty,
@@ -106,7 +113,7 @@ describe("Text preview", () => {
       Doc.center(Doc.line("middle")),
       Doc.right(Doc.line("edge")),
       Doc.bold(Doc.underline(Doc.line("styled"))),
-      Doc.barcode("123456789012", { symbology: "ean13", showText: true }),
+      Doc.barcode("1234567890128", { symbology: "ean13", showText: true }),
       Doc.qrCode("https://example.com/r/1"),
       Doc.rasterImage({ width: 2, height: 2, pixels: [1, 0, 0, 1] }),
       Doc.cut("partial"),
@@ -124,7 +131,7 @@ describe("Text preview", () => {
     expect(lines).toContain(Str.repeat("=", 42));
     expect(lines).toContain("");
     expect(rendered).toContain("styled");
-    expect(rendered).toContain("[Barcode ean13] 123456789012");
+    expect(rendered).toContain("[Barcode ean13] 1234567890128");
     expect(rendered).toContain("[QR Code] https://example.com/r/1");
     expect(rendered).toContain("[Image 2x2]");
     expect(rendered).toContain("[Cut: partial]");
@@ -214,6 +221,31 @@ describe("Text preview", () => {
     expectWidthInvariant(document, 1);
     expect(Text.renderLines(Doc.beep(-2))).toEqual(["[Beep x0]"]);
   });
+
+  it("renders unicode half-block QR previews when qrMode is unicode", () => {
+    const document = Doc.qrCode("HELLO");
+    const placeholder = Text.render(document);
+
+    expect(placeholder).toContain("[QR Code] HELLO");
+
+    const lines = Text.renderLines(document, { width: 42, qrMode: "unicode" });
+    const rendered = Text.render(document, { width: 42, qrMode: "unicode" });
+
+    expect(rendered).not.toContain("[QR Code]");
+    expect(rendered).toMatch(/[█▀▄]/u);
+    expect(lines.length).toBeGreaterThan(0);
+
+    for (const line of lines) {
+      expect(line.length).toBeLessThanOrEqual(42);
+    }
+  });
+
+  it("falls back to the QR placeholder when unicode rendering cannot encode", () => {
+    const huge = Str.repeat("x", 5000);
+    const rendered = Text.render(Doc.qrCode(huge), { qrMode: "unicode", width: 42 });
+
+    expect(rendered).toContain("[QR Code]");
+  });
 });
 
 describe("Svg preview", () => {
@@ -236,7 +268,10 @@ describe("Svg preview", () => {
     expect(svg).toContain("&lt;&gt;");
     expect(svg).toContain("5 &lt; 6 &amp; 7 &gt; 2");
     expect(svg).toContain("data&lt;&amp;&gt;&quot;&apos;");
-    expect(svg).toContain("https://example.com/?a=1&amp;b=&lt;2&gt;");
+    expect(svg).not.toContain("[Barcode");
+    expect(svg).not.toContain("[QR Code]");
+    expect(svg).not.toContain("<2>");
+    expect(Str.split(svg, "<path ").length - 1).toBeGreaterThanOrEqual(2);
     expect(svg).not.toContain("<tag>");
     expect(svg).not.toContain("<right>");
     expect(svg).not.toContain("5 < 6");
@@ -258,13 +293,40 @@ describe("Svg preview", () => {
     expect(svg).toContain("Double");
     expect(svg).toContain("Invert");
     expect(svg).toContain("Nested one");
-    expect(svg).toContain("[Barcode ean13] 123456789012");
-    expect(svg).toContain("[QR Code] https://example.com/r/42");
+    expect(svg).toContain("1234567890128");
+    expect(svg).not.toContain("[Barcode");
+    expect(svg).not.toContain("[QR Code]");
+    expect(Str.split(svg, "<path ").length - 1).toBeGreaterThanOrEqual(2);
     expect(svg).toContain("[Image 2x2]");
     expect(svg).toContain("[Cut: partial]");
     expect(svg).toContain("[Cash drawer pulse: pin 1]");
     expect(svg).toContain("[Beep x2]");
     expect(svg).toContain(Str.repeat("=", 40));
+  });
+
+  it("renders barcode and QR nodes as SVG paths under alignment wrappers", () => {
+    const barcodeSvg = Svg.render(
+      Doc.center(Doc.barcode("4006381333931", { symbology: "ean13", showText: true })),
+    );
+
+    assertXmlStructure(barcodeSvg);
+    expect(barcodeSvg).toContain('<path d="');
+    expect(barcodeSvg).toContain("4006381333931");
+    expect(barcodeSvg).not.toContain("[Barcode");
+
+    const hiddenTextSvg = Svg.render(
+      Doc.barcode("CODE-128", { symbology: "code128", showText: false }),
+    );
+
+    assertXmlStructure(hiddenTextSvg);
+    expect(hiddenTextSvg).toContain('<path d="');
+    expect(hiddenTextSvg).not.toContain("CODE-128");
+
+    const qrSvg = Svg.render(Doc.right(Doc.qrCode("HELLO")));
+
+    assertXmlStructure(qrSvg);
+    expect(qrSvg).toContain('<path d="');
+    expect(qrSvg).not.toContain("[QR Code]");
   });
 
   it("uses sensible defaults and handles empty documents", () => {

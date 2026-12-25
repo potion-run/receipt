@@ -228,9 +228,9 @@ export default defineConfig({
               },
               {
                 regex:
-                  "^(\\.\\./|@potion\\.run/receipt/(units|presets|printer|persistence|[A-Z])|effect/(sql|persistence)(/|$))",
+                  "^(\\.\\./|@potion\\.run/receipt/(units|barcode|presets|printer|persistence|[A-Z])|effect/(sql|persistence)(/|$))",
                 message:
-                  "money is a leaf domain and must not depend on units, core, presets, printer, or persistence.",
+                  "money is a leaf domain and must not depend on units, barcode, core, presets, printer, or persistence.",
               },
             ],
           },
@@ -251,9 +251,32 @@ export default defineConfig({
               },
               {
                 regex:
-                  "^(\\.\\./\\.\\./|@potion\\.run/receipt/(units|presets|printer|persistence|[A-Z])|effect/(sql|persistence)(/|$))",
+                  "^(\\.\\./\\.\\./|@potion\\.run/receipt/(units|barcode|presets|printer|persistence|[A-Z])|effect/(sql|persistence)(/|$))",
                 message:
-                  "money is a leaf domain and must not depend on units, core, presets, printer, or persistence.",
+                  "money is a leaf domain and must not depend on units, barcode, core, presets, printer, or persistence.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      files: ["packages/receipt/src/barcode/**"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                regex: "^effect$",
+                message:
+                  "Import from tree-shakeable subpaths (e.g. 'effect/Effect', 'effect/Schema') instead of the root 'effect' barrel.",
+              },
+              {
+                regex:
+                  "^(\\.\\./|@potion\\.run/receipt/(money|units|presets|printer|persistence|[A-Z])|effect/(sql|persistence)(/|$))",
+                message:
+                  "barcode is a leaf domain and must not depend on money, units, core, presets, printer, or persistence.",
               },
             ],
           },
@@ -274,9 +297,9 @@ export default defineConfig({
               },
               {
                 regex:
-                  "^(\\.\\./(presets|printer|persistence|[A-Z])|@potion\\.run/receipt/(presets|printer|persistence|[A-Z])|effect/(sql|persistence)(/|$))",
+                  "^(\\.\\./(barcode|presets|printer|persistence|[A-Z])|@potion\\.run/receipt/(barcode|presets|printer|persistence|[A-Z])|effect/(sql|persistence)(/|$))",
                 message:
-                  "units must only depend on effect and money, never core, presets, printer, or persistence.",
+                  "units must only depend on effect and money, never barcode, core, presets, printer, or persistence.",
               },
             ],
           },

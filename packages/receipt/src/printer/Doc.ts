@@ -14,7 +14,9 @@ export type Alignment = "left" | "center" | "right";
 
 export type CutMode = "full" | "partial";
 
-export type BarcodeSymbology = "code128" | "ean13" | "ean8" | "upca";
+export type BarcodeSymbology = "code128" | "ean13" | "ean8" | "upca" | "upce" | "code39" | "itf14";
+
+export type BarcodeMode = "native" | "raster";
 
 export type TextSize = 1 | 2;
 
@@ -36,11 +38,13 @@ export interface BarcodeOptions {
   readonly symbology: BarcodeSymbology;
   readonly height?: number;
   readonly showText?: boolean;
+  readonly mode?: BarcodeMode;
 }
 
 export interface QrCodeOptions {
   readonly size?: number;
   readonly errorCorrection?: "L" | "M" | "Q" | "H";
+  readonly mode?: BarcodeMode;
 }
 
 export interface RasterImageData {
@@ -72,7 +76,17 @@ const AlignmentSchema = Schema.Literals(["left", "center", "right"]);
 
 const CutModeSchema = Schema.Literals(["full", "partial"]);
 
-const BarcodeSymbologySchema = Schema.Literals(["code128", "ean13", "ean8", "upca"]);
+const BarcodeSymbologySchema = Schema.Literals([
+  "code128",
+  "ean13",
+  "ean8",
+  "upca",
+  "upce",
+  "code39",
+  "itf14",
+]);
+
+const BarcodeModeSchema = Schema.Literals(["native", "raster"]);
 
 const TextSizeSchema = Schema.Literals([1, 2]);
 
@@ -98,11 +112,13 @@ const BarcodeOptionsSchema = Schema.Struct({
   symbology: BarcodeSymbologySchema,
   height: Schema.optionalKey(Schema.Finite),
   showText: Schema.optionalKey(Schema.Boolean),
+  mode: Schema.optionalKey(BarcodeModeSchema),
 });
 
 const QrCodeOptionsSchema = Schema.Struct({
   size: Schema.optionalKey(Schema.Finite),
   errorCorrection: Schema.optionalKey(QrErrorCorrectionSchema),
+  mode: Schema.optionalKey(BarcodeModeSchema),
 });
 
 const RasterImageDataSchema = Schema.Struct({

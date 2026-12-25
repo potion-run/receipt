@@ -90,3 +90,15 @@
 - [x] Pure protocol encoders (`Doc -> Uint8Array` / `string`): `EscPos` and `StarPrnt` (ported from MIT `ReceiptPrinterEncoder`), plus `Text` and `Svg` preview renderers.
 - [x] `PrinterTransport` (`Context.Service`) with tree-shakeable adapters (`Memory`, `Tcp` port 9100, `WebSerial`, `WebUsb`) and resilient multi-station `Router` (`receipt` / `kitchen` / `bar`) using `Effect.retry` + `Schedule`.
 
+## Milestone 16 — `@potion.run/receipt/barcode/*` & Scannable Printer Rendering
+- [x] Pure leaf-domain barcode & QR encoding engine: GTIN check digits, ISO/IEC 18004 QR matrix encoder (ported from `nayuki/QR-Code-generator`), and 1D encoders (`Code128`, `Ean13`, `Ean8`, `UpcA`/`UpcE`, `Code39`, `Itf14` ported from `lindell/JsBarcode`) with ported upstream test suites + `effect/Arbitrary` property tests.
+- [x] Real scannable SVG `<path>` rendering in `printer/Svg`, optional Unicode half-block QR preview in `printer/Text`, GTIN check-digit validation in `printer/EncoderSupport`, and `mode: "raster"` fallback in `EscPos` & `StarPrnt`.
+
+## Milestone 17 — Retail & Supply-Chain Barcode Parsing (Planned)
+- [ ] Variable-weight & price-embedded retail barcodes (`EAN-13` `02`/`20–29`, `UPC-A` prefix `2`) bridged to `units/Mass` and `money/Money` (`docs/plans/milestone-17-retail-barcode-parsing.md`).
+- [ ] GS1-128 & GS1 Digital Link Application Identifier parser/builder (`(01)` GTIN, `(10)` lot, `(17)` expiry, `(310n)`/`(320n)` weight, `(392n)` price).
+
+## Milestone 18 — Commerce Payment & Fiscal QR Payloads (Planned)
+- [ ] EMVCo Merchant-Presented Mode (MPM) TLV builder/parser + CRC-16/CCITT-FALSE, EPC SEPA QR, ZATCA TLV fiscal QR, and compact signed receipt lookup tokens fed directly into `printer/Doc.qrCode` (`docs/plans/milestone-18-payment-fiscal-qr.md`).
+
+

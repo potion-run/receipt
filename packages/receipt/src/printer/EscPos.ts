@@ -43,6 +43,16 @@ const barcodeBytes = (
   data: string,
   options: Doc.BarcodeOptions,
 ): Support.Result<ReadonlyArray<number>> => {
+  if (options.mode === "raster") {
+    const image = Support.barcodeRasterImage("escpos", data, options);
+
+    if (!image.ok) {
+      return image;
+    }
+
+    return rasterBytes(image.value);
+  }
+
   const validated = Support.validateBarcodeData("escpos", data, options.symbology);
 
   if (!validated.ok) {
@@ -117,6 +127,16 @@ const qrBytes = (
   data: string,
   options: Doc.QrCodeOptions,
 ): Support.Result<ReadonlyArray<number>> => {
+  if (options.mode === "raster") {
+    const image = Support.qrCodeRasterImage("escpos", data, options);
+
+    if (!image.ok) {
+      return image;
+    }
+
+    return rasterBytes(image.value);
+  }
+
   const request = Support.resolveQrRequest("escpos", data, options);
 
   if (!request.ok) {

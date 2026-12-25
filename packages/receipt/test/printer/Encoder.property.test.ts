@@ -385,6 +385,63 @@ describe("EscPos encoder", () => {
       "not representable",
     );
   });
+
+  it("rejects invalid GTIN check digits and invalid extended symbology data", () => {
+    const ean13 = runError(EscPos.encode(Doc.barcode("5901234123456", { symbology: "ean13" })));
+    expect(ean13._tag).toBe("PrinterEncodeError");
+    expect(ean13.protocol).toBe("escpos");
+    expect(ean13.reason).toContain("EAN-13");
+    expect(ean13.reason).toContain("check digit");
+
+    const ean8 = runError(EscPos.encode(Doc.barcode("96385073", { symbology: "ean8" })));
+    expect(ean8._tag).toBe("PrinterEncodeError");
+    expect(ean8.reason).toContain("EAN-8");
+    expect(ean8.reason).toContain("check digit");
+
+    const upca = runError(EscPos.encode(Doc.barcode("123456789990", { symbology: "upca" })));
+    expect(upca._tag).toBe("PrinterEncodeError");
+    expect(upca.reason).toContain("UPC-A");
+    expect(upca.reason).toContain("check digit");
+
+    const upce = runError(EscPos.encode(Doc.barcode("01245715", { symbology: "upce" })));
+    expect(upce._tag).toBe("PrinterEncodeError");
+    expect(upce.reason).toContain("UPC-E");
+
+    const itf14 = runError(EscPos.encode(Doc.barcode("98765432109212", { symbology: "itf14" })));
+    expect(itf14._tag).toBe("PrinterEncodeError");
+    expect(itf14.reason).toContain("ITF-14");
+    expect(itf14.reason).toContain("check digit");
+
+    const code39 = runError(EscPos.encode(Doc.barcode("AB!12", { symbology: "code39" })));
+    expect(code39._tag).toBe("PrinterEncodeError");
+    expect(code39.reason).toContain("CODE39");
+  });
+
+  it("renders barcode and QR raster fallback images", () => {
+    const ean13 = run(
+      EscPos.encode(Doc.barcode("4006381333931", { symbology: "ean13", mode: "raster" })),
+    );
+
+    expect(containsSequence(ean13, [0x1d, 0x76, 0x30, 0x00])).toBe(true);
+
+    const code39 = run(
+      EscPos.encode(Doc.barcode("ABC-39", { symbology: "code39", mode: "raster" })),
+    );
+
+    expect(containsSequence(code39, [0x1d, 0x76, 0x30, 0x00])).toBe(true);
+
+    const itf14 = run(
+      EscPos.encode(Doc.barcode("98765432109213", { symbology: "itf14", mode: "raster" })),
+    );
+
+    expect(containsSequence(itf14, [0x1d, 0x76, 0x30, 0x00])).toBe(true);
+
+    const upce = run(EscPos.encode(Doc.barcode("01245714", { symbology: "upce", mode: "raster" })));
+    expect(containsSequence(upce, [0x1d, 0x76, 0x30, 0x00])).toBe(true);
+
+    const qr = run(EscPos.encode(Doc.qrCode("https://example.com", { size: 4, mode: "raster" })));
+    expect(containsSequence(qr, [0x1d, 0x76, 0x30, 0x00])).toBe(true);
+  });
 });
 
 describe("StarPrnt encoder", () => {
@@ -473,12 +530,40 @@ describe("StarPrnt encoder", () => {
     expect(invalidBarcode.protocol).toBe("starprnt");
     expect(invalidBarcode.reason).toContain("EAN-13");
 
+    const invalidCheckDigit = runError(
+      StarPrnt.encode(Doc.barcode("96385073", { symbology: "ean8" })),
+    );
+
+    expect(invalidCheckDigit._tag).toBe("PrinterEncodeError");
+    expect(invalidCheckDigit.reason).toContain("EAN-8");
+    expect(invalidCheckDigit.reason).toContain("check digit");
+
     const invalidImage = runError(
       StarPrnt.encode(Doc.rasterImage({ width: 0, height: 1, pixels: [] })),
     );
 
     expect(invalidImage._tag).toBe("PrinterEncodeError");
     expect(invalidImage.protocol).toBe("starprnt");
+  });
+
+  it("renders barcode and QR raster fallback images", () => {
+    const barcode = run(
+      StarPrnt.encode(Doc.barcode("4006381333931", { symbology: "ean13", mode: "raster" })),
+    );
+
+    expect(containsSequence(barcode, [0x1b, 0x58])).toBe(true);
+    expect(containsSequence(barcode, [0x1b, 0x7a, 0x01])).toBe(true);
+
+    const code39 = run(
+      StarPrnt.encode(Doc.barcode("ABC-39", { symbology: "code39", mode: "raster" })),
+    );
+
+    expect(containsSequence(code39, [0x1b, 0x58])).toBe(true);
+
+    const qr = run(StarPrnt.encode(Doc.qrCode("https://example.com", { size: 4, mode: "raster" })));
+
+    expect(containsSequence(qr, [0x1b, 0x58])).toBe(true);
+    expect(containsSequence(qr, [0x1b, 0x7a, 0x01])).toBe(true);
   });
 
   it("keeps shared encoding helpers consistent", () => {

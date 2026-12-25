@@ -150,4 +150,28 @@ clone_source at-point-of-sale ReceiptPrinterEncoder https://github.com/at-point-
 
 require_version at-point-of-sale ReceiptPrinterEncoder . "${PRINTER_ENCODER_VERSION}"
 
+# Reference-only. QR-Code-generator (MIT) is read for ISO/IEC 18004 QR matrix encoding semantics
+# and test vectors, and is never imported.
+QR_CODE_GENERATOR_VERSION="1.8.0"
+
+QR_CODE_GENERATOR_REF="v${QR_CODE_GENERATOR_VERSION}"
+
+require_tag nayuki QR-Code-generator https://github.com/nayuki/QR-Code-generator.git "${QR_CODE_GENERATOR_REF}"
+
+clone_source nayuki QR-Code-generator https://github.com/nayuki/QR-Code-generator.git "${QR_CODE_GENERATOR_REF}" \
+  "Reference-only QR-Code-generator ${QR_CODE_GENERATOR_VERSION} (MIT): read for ISO/IEC 18004 QR matrix encoding semantics and test vectors. Never a dependency."
+
+# Reference-only. JsBarcode (MIT) is read for 1D barcode encoding semantics (CODE128, EAN, UPC,
+# CODE39, ITF14) and test vectors, and is never imported.
+JSBARCODE_VERSION="3.12.3"
+
+JSBARCODE_REF="v${JSBARCODE_VERSION}"
+
+require_tag lindell JsBarcode https://github.com/lindell/JsBarcode.git "${JSBARCODE_REF}"
+
+clone_source lindell JsBarcode https://github.com/lindell/JsBarcode.git "${JSBARCODE_REF}" \
+  "Reference-only JsBarcode ${JSBARCODE_VERSION} (MIT): read for 1D barcode encoding semantics and test suites. Never a dependency."
+
+require_version lindell JsBarcode . "${JSBARCODE_VERSION}"
+
 echo "done — agent sources under ${PREFIX}"

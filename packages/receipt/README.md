@@ -17,6 +17,7 @@ Tree-shakeable ESM subpaths modeled after Effect v4:
 | `@potion.run/receipt/<Module>`       | Core pricing models (`Model`, `Pipeline`, `Rule`, `Discount`, `Tax`, `Fee`, `Shipment`, `PromoSolver`, `Split`, `Refund`, `Exchange`, `Tender`, `Accounting`, `ShiftReport`, `ReceiptText`, ...) |
 | `@potion.run/receipt/money/*`        | Effect-native `Money<C>`, bundled currency modules (`money/currencies/*`), explicit rounding, penny-exact allocation, FX conversion, and locale-aware formatting          |
 | `@potion.run/receipt/units/*`        | Dimensioned `Quantity` (`Count`, `Mass`, `Volume`, `Length`, `Duration`) and exact `Rate` (`per` / `at`) backed by `effect/Rational`                                      |
+| `@potion.run/receipt/barcode/*`      | Pure leaf-domain barcode & QR engine: GTIN check digits, CODE128, EAN-13/8, UPC-A/E, CODE39, ITF-14, ISO/IEC 18004 QR matrices, and SVG/raster/half-block render helpers |
 | `@potion.run/receipt/presets/*`      | `Ecommerce`, `RetailPos`, and `RestaurantPos` pipelines composed solely from core                                                                                         |
 | `@potion.run/receipt/printer/*`      | Composable receipt `Doc` AST, pure ESC/POS & StarPRNT byte encoders, SVG/text previewers, router, and pluggable transports (`Memory`, `Tcp`, `WebSerial`, `WebUsb`)       |
 | `@potion.run/receipt/persistence/*`  | Optional `CheckStore` and `ReceiptStore` ports with memory and SQL layers, plus a persisted `CachedPriceBook`                                                             |

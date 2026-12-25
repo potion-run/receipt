@@ -1,12 +1,18 @@
 import * as Array from "effect/Array";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Str from "effect/String";
-import type { Alignment, ColumnSpec, Doc } from "./Doc.ts";
+import * as Qr from "../barcode/Qr.ts";
+import * as Render from "../barcode/Render.ts";
+import type { Alignment, ColumnSpec, Doc, QrCodeOptions } from "./Doc.ts";
 
-export interface PreviewOptions {
+export interface TextOptions {
   readonly width?: number;
+  readonly qrMode?: "placeholder" | "unicode";
 }
+
+export type PreviewOptions = TextOptions;
 
 const defaultWidth = 42;
 
@@ -292,35 +298,78 @@ const ruleLine = (char: string, width: number): string => {
   return Str.slice(repeated, 0, width);
 };
 
-const layoutDoc = (document: Doc, width: number): ReadonlyArray<string> =>
+interface LayoutContext {
+  readonly width: number;
+  readonly qrMode: "placeholder" | "unicode";
+}
+
+const qrPlaceholder = (data: string, width: number): ReadonlyArray<string> =>
+  wrapText(`[QR Code] ${data}`, width);
+
+const renderQrUnicode = (
+  data: string,
+  options: QrCodeOptions,
+  context: LayoutContext,
+): ReadonlyArray<string> => {
+  const qrOptions =
+    options.errorCorrection === undefined
+      ? undefined
+      : { errorCorrection: options.errorCorrection };
+
+  const encoded = Qr.encodeTextResult(data, qrOptions);
+
+  if (Result.isFailure(encoded)) {
+    return qrPlaceholder(data, context.width);
+  }
+
+  const lines = Render.qrMatrixToHalfBlocks(encoded.success);
+  const widest = Array.reduce(lines, 0, (max, line) => Math.max(max, line.length));
+
+  if (widest > context.width) {
+    return qrPlaceholder(data, context.width);
+  }
+
+  return lines;
+};
+
+const layoutDoc = (document: Doc, context: LayoutContext): ReadonlyArray<string> =>
   Match.value(document).pipe(
     Match.tag("Empty", () => []),
-    Match.tag("Text", (node) => wrapText(node.value, width)),
-    Match.tag("Line", (node) => wrapText(node.value, width)),
-    Match.tag("Columns", (node) => layoutColumns(node.columns, width)),
-    Match.tag("Rule", (node) => [ruleLine(node.char, width)]),
+    Match.tag("Text", (node) => wrapText(node.value, context.width)),
+    Match.tag("Line", (node) => wrapText(node.value, context.width)),
+    Match.tag("Columns", (node) => layoutColumns(node.columns, context.width)),
+    Match.tag("Rule", (node) => [ruleLine(node.char, context.width)]),
     Match.tag("Feed", (node) => blankLines(node.lines)),
-    Match.tag("Align", (node) => alignLines(layoutDoc(node.doc, width), node.align, width)),
-    Match.tag("Style", (node) => layoutDoc(node.doc, width)),
-    Match.tag("Concat", (node) => Array.flatMap(node.docs, (child) => layoutDoc(child, width))),
+    Match.tag("Align", (node) =>
+      alignLines(layoutDoc(node.doc, context), node.align, context.width),
+    ),
+    Match.tag("Style", (node) => layoutDoc(node.doc, context)),
+    Match.tag("Concat", (node) => Array.flatMap(node.docs, (child) => layoutDoc(child, context))),
     Match.tag("Barcode", (node) =>
-      wrapText(`[Barcode ${node.options.symbology}] ${node.data}`, width),
+      wrapText(`[Barcode ${node.options.symbology}] ${node.data}`, context.width),
     ),
-    Match.tag("QrCode", (node) => wrapText(`[QR Code] ${node.data}`, width)),
+    Match.tag("QrCode", (node) =>
+      context.qrMode === "unicode"
+        ? renderQrUnicode(node.data, node.options, context)
+        : qrPlaceholder(node.data, context.width),
+    ),
     Match.tag("RasterImage", (node) =>
-      wrapText(`[Image ${node.image.width}x${node.image.height}]`, width),
+      wrapText(`[Image ${node.image.width}x${node.image.height}]`, context.width),
     ),
-    Match.tag("Cut", (node) => wrapText(`[Cut: ${node.mode}]`, width)),
-    Match.tag("CashDrawerPulse", (node) => wrapText(`[Cash drawer pulse: pin ${node.pin}]`, width)),
-    Match.tag("Beep", (node) => wrapText(`[Beep x${safeCount(node.count)}]`, width)),
+    Match.tag("Cut", (node) => wrapText(`[Cut: ${node.mode}]`, context.width)),
+    Match.tag("CashDrawerPulse", (node) =>
+      wrapText(`[Cash drawer pulse: pin ${node.pin}]`, context.width),
+    ),
+    Match.tag("Beep", (node) => wrapText(`[Beep x${safeCount(node.count)}]`, context.width)),
     Match.exhaustive,
   );
 
-export const renderLines = (document: Doc, options?: PreviewOptions): ReadonlyArray<string> => {
+export const renderLines = (document: Doc, options?: TextOptions): ReadonlyArray<string> => {
   const width = resolveWidth(options?.width);
+  const qrMode = options?.qrMode === "unicode" ? "unicode" : "placeholder";
 
-  return layoutDoc(document, width);
+  return layoutDoc(document, { width, qrMode });
 };
 
-export const render = (document: Doc, options?: PreviewOptions): string =>
+export const render = (document: Doc, options?: TextOptions): string =>
   Array.join(renderLines(document, options), "\n");

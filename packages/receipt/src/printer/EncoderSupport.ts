@@ -1,7 +1,19 @@
 import * as Array from "effect/Array";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as EResult from "effect/Result";
 import * as Str from "effect/String";
+import * as CheckDigit from "../barcode/CheckDigit.ts";
+import * as Code39 from "../barcode/Code39.ts";
+import * as Code128 from "../barcode/Code128.ts";
+import * as Ean8 from "../barcode/Ean8.ts";
+import * as Ean13 from "../barcode/Ean13.ts";
+import type { BarcodeError } from "../barcode/Error.ts";
+import * as Itf14 from "../barcode/Itf14.ts";
+import type { BitRun } from "../barcode/Model.ts";
+import * as Qr from "../barcode/Qr.ts";
+import * as Render from "../barcode/Render.ts";
+import * as UpcA from "../barcode/UpcA.ts";
 import type * as Doc from "./Doc.ts";
 import { PrinterEncodeError } from "./Error.ts";
 
@@ -940,55 +952,251 @@ const isDigits = (value: string): boolean => {
   return true;
 };
 
+const validateCode128Data = (protocol: ProtocolName, data: string): Result<null> => {
+  if (data.length === 0) {
+    return fail(protocol, "CODE128 barcode data must not be empty");
+  }
+
+  if (data.length > 253) {
+    return fail(protocol, "CODE128 barcode data is too long");
+  }
+
+  if (!isPrintableAscii(data)) {
+    return fail(protocol, "CODE128 barcode data must contain printable ASCII characters");
+  }
+
+  return done;
+};
+
+const validateGtinData = (
+  protocol: ProtocolName,
+  data: string,
+  expectedLength: number,
+  label: string,
+): Result<null> => {
+  if (data.length !== expectedLength || !isDigits(data)) {
+    return fail(protocol, `${label} barcode data must contain exactly ${expectedLength} digits`);
+  }
+
+  if (!CheckDigit.verifyGtinCheckDigit(data)) {
+    const expected = CheckDigit.computeGtinCheckDigit(Str.slice(data, 0, -1));
+    const actual = Str.slice(data, -1);
+
+    return fail(
+      protocol,
+      `${label} barcode check digit is invalid (expected ${expected}, got ${actual})`,
+    );
+  }
+
+  return done;
+};
+
+const validateUpcEData = (protocol: ProtocolName, data: string): Result<null> => {
+  if (!isDigits(data)) {
+    return fail(protocol, "UPC-E barcode data must contain only digits");
+  }
+
+  if (data.length !== 6 && data.length !== 8) {
+    return fail(protocol, "UPC-E barcode data must contain 6 or 8 digits");
+  }
+
+  if (!UpcA.isValidUpcE(data)) {
+    return fail(protocol, "UPC-E barcode data has an invalid check digit or number system");
+  }
+
+  return done;
+};
+
+const validateCode39Data = (protocol: ProtocolName, data: string): Result<null> => {
+  if (!Code39.isValid(data)) {
+    return fail(protocol, "CODE39 barcode data must contain only valid CODE39 characters");
+  }
+
+  return done;
+};
+
+const validateItf14Data = (protocol: ProtocolName, data: string): Result<null> => {
+  if (!isDigits(data)) {
+    return fail(protocol, "ITF-14 barcode data must contain only digits");
+  }
+
+  if (data.length !== 13 && data.length !== 14) {
+    return fail(protocol, "ITF-14 barcode data must contain 13 or 14 digits");
+  }
+
+  if (data.length === 14 && !CheckDigit.verifyGtinCheckDigit(data)) {
+    const expected = CheckDigit.computeGtinCheckDigit(Str.slice(data, 0, -1));
+    const actual = Str.slice(data, -1);
+
+    return fail(
+      protocol,
+      `ITF-14 barcode check digit is invalid (expected ${expected}, got ${actual})`,
+    );
+  }
+
+  return done;
+};
+
 export const validateBarcodeData = (
   protocol: ProtocolName,
   data: string,
   symbology: Doc.BarcodeSymbology,
 ): Result<null> => {
   switch (symbology) {
-    case "code128": {
-      if (data.length === 0) {
-        return fail(protocol, "CODE128 barcode data must not be empty");
-      }
-
-      if (data.length > 253) {
-        return fail(protocol, "CODE128 barcode data is too long");
-      }
-
-      if (!isPrintableAscii(data)) {
-        return fail(protocol, "CODE128 barcode data must contain printable ASCII characters");
-      }
-
-      return done;
-    }
-
-    case "ean13": {
-      if (data.length !== 13 || !isDigits(data)) {
-        return fail(protocol, "EAN-13 barcode data must contain exactly 13 digits");
-      }
-
-      return done;
-    }
-
-    case "ean8": {
-      if (data.length !== 8 || !isDigits(data)) {
-        return fail(protocol, "EAN-8 barcode data must contain exactly 8 digits");
-      }
-
-      return done;
-    }
-
-    case "upca": {
-      if (data.length !== 12 || !isDigits(data)) {
-        return fail(protocol, "UPC-A barcode data must contain exactly 12 digits");
-      }
-
-      return done;
-    }
-
+    case "code128":
+      return validateCode128Data(protocol, data);
+    case "ean13":
+      return validateGtinData(protocol, data, 13, "EAN-13");
+    case "ean8":
+      return validateGtinData(protocol, data, 8, "EAN-8");
+    case "upca":
+      return validateGtinData(protocol, data, 12, "UPC-A");
+    case "upce":
+      return validateUpcEData(protocol, data);
+    case "code39":
+      return validateCode39Data(protocol, data);
+    case "itf14":
+      return validateItf14Data(protocol, data);
     default:
       return fail(protocol, "Unsupported barcode symbology");
   }
+};
+
+export const encodeBarcodeResult = (
+  data: string,
+  symbology: Doc.BarcodeSymbology,
+): EResult.Result<BitRun, BarcodeError> =>
+  Match.value(symbology).pipe(
+    Match.when("code128", () => Code128.encodeResult(data)),
+    Match.when("ean13", () => Ean13.encodeResult(data)),
+    Match.when("ean8", () => Ean8.encodeResult(data)),
+    Match.when("upca", () => UpcA.encodeResult(data)),
+    Match.when("upce", () => UpcA.encodeUpcEResult(data)),
+    Match.when("code39", () => Code39.encodeResult(data)),
+    Match.when("itf14", () => Itf14.encodeResult(data)),
+    Match.exhaustive,
+  );
+
+const barcodeErrorMessage = (error: BarcodeError): string =>
+  Match.value(error).pipe(
+    Match.tag("InvalidBarcodeDataError", (value) => value.reason),
+    Match.tag(
+      "InvalidCheckDigitError",
+      (value) =>
+        `${value.symbology} check digit is invalid (expected ${value.expected}, got ${value.actual})`,
+    ),
+    Match.tag("QrCapacityError", (value) => value.reason),
+    Match.exhaustive,
+  );
+
+const encodeBarcodeRun = (
+  protocol: ProtocolName,
+  data: string,
+  symbology: Doc.BarcodeSymbology,
+): Result<BitRun> => {
+  const encoded = encodeBarcodeResult(data, symbology);
+
+  if (EResult.isFailure(encoded)) {
+    return fail(protocol, barcodeErrorMessage(encoded.failure));
+  }
+
+  return ok(encoded.success);
+};
+
+const unpackBitmapPixels = (
+  width: number,
+  height: number,
+  data: Uint8Array,
+): ReadonlyArray<number> => {
+  const widthBytes = Math.ceil(width / 8);
+  const pixels: Array<number> = [];
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const byte = data[y * widthBytes + Math.floor(x / 8)] ?? 0;
+      const bit = (byte >> (7 - (x % 8))) & 1;
+
+      pixels.push(bit);
+    }
+  }
+
+  return pixels;
+};
+
+const packedToRasterImage = (
+  protocol: ProtocolName,
+  bitmap: Render.RasterBitmap,
+): Result<Doc.RasterImageData> => {
+  const pixelCount = bitmap.width * bitmap.height;
+
+  if (pixelCount > 10000000) {
+    return fail(protocol, "Raster image is too large");
+  }
+
+  return ok({
+    width: bitmap.width,
+    height: bitmap.height,
+    pixels: unpackBitmapPixels(bitmap.width, bitmap.height, bitmap.data),
+  });
+};
+
+export const barcodeRasterImage = (
+  protocol: ProtocolName,
+  data: string,
+  options: Doc.BarcodeOptions,
+): Result<Doc.RasterImageData> => {
+  const validated = validateBarcodeData(protocol, data, options.symbology);
+
+  if (!validated.ok) {
+    return validated;
+  }
+
+  const height = resolveBarcodeHeight(protocol, options);
+
+  if (!height.ok) {
+    return height;
+  }
+
+  const encoded = encodeBarcodeRun(protocol, data, options.symbology);
+
+  if (!encoded.ok) {
+    return encoded;
+  }
+
+  const bitmap = Render.bitRunToRaster(encoded.value, {
+    moduleWidth: 2,
+    height: height.value,
+    quietZone: 10,
+  });
+
+  return packedToRasterImage(protocol, bitmap);
+};
+
+export const qrCodeRasterImage = (
+  protocol: ProtocolName,
+  data: string,
+  options: Doc.QrCodeOptions,
+): Result<Doc.RasterImageData> => {
+  const request = resolveQrRequest(protocol, data, options);
+
+  if (!request.ok) {
+    return request;
+  }
+
+  const encoded = Qr.encodeTextResult(data, {
+    errorCorrection: request.value.errorCorrection,
+  });
+
+  if (EResult.isFailure(encoded)) {
+    return fail(protocol, encoded.failure.reason);
+  }
+
+  const bitmap = Render.qrMatrixToRaster(encoded.success, {
+    moduleSize: request.value.size,
+    quietZone: 4,
+  });
+
+  return packedToRasterImage(protocol, bitmap);
 };
 
 export const resolveBarcodeHeight = (

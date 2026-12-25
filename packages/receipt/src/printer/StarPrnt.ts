@@ -42,6 +42,16 @@ const barcodeBytes = (
   data: string,
   options: Doc.BarcodeOptions,
 ): Support.Result<ReadonlyArray<number>> => {
+  if (options.mode === "raster") {
+    const image = Support.barcodeRasterImage("starprnt", data, options);
+
+    if (!image.ok) {
+      return image;
+    }
+
+    return rasterBytes(image.value);
+  }
+
   const validated = Support.validateBarcodeData("starprnt", data, options.symbology);
 
   if (!validated.ok) {
@@ -90,6 +100,16 @@ const qrBytes = (
   data: string,
   options: Doc.QrCodeOptions,
 ): Support.Result<ReadonlyArray<number>> => {
+  if (options.mode === "raster") {
+    const image = Support.qrCodeRasterImage("starprnt", data, options);
+
+    if (!image.ok) {
+      return image;
+    }
+
+    return rasterBytes(image.value);
+  }
+
   const request = Support.resolveQrRequest("starprnt", data, options);
 
   if (!request.ok) {

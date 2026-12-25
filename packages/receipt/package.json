@@ -75,6 +75,18 @@
     "./money/Money": "./src/money/Money.ts",
     "./money/Rounding": "./src/money/Rounding.ts",
     "./money/currencies/*": "./src/money/currencies/*.ts",
+    "./barcode": "./src/barcode/index.ts",
+    "./barcode/CheckDigit": "./src/barcode/CheckDigit.ts",
+    "./barcode/Code128": "./src/barcode/Code128.ts",
+    "./barcode/Code39": "./src/barcode/Code39.ts",
+    "./barcode/Ean13": "./src/barcode/Ean13.ts",
+    "./barcode/Ean8": "./src/barcode/Ean8.ts",
+    "./barcode/Error": "./src/barcode/Error.ts",
+    "./barcode/Itf14": "./src/barcode/Itf14.ts",
+    "./barcode/Model": "./src/barcode/Model.ts",
+    "./barcode/Qr": "./src/barcode/Qr.ts",
+    "./barcode/Render": "./src/barcode/Render.ts",
+    "./barcode/UpcA": "./src/barcode/UpcA.ts",
     "./units": "./src/units/index.ts",
     "./units/Count": "./src/units/Count.ts",
     "./units/Duration": "./src/units/Duration.ts",
@@ -273,6 +285,54 @@
       "./money/currencies/*": {
         "types": "./dist/money/currencies/*.d.ts",
         "default": "./dist/money/currencies/*.js"
+      },
+      "./barcode": {
+        "types": "./dist/barcode/index.d.ts",
+        "default": "./dist/barcode/index.js"
+      },
+      "./barcode/CheckDigit": {
+        "types": "./dist/barcode/CheckDigit.d.ts",
+        "default": "./dist/barcode/CheckDigit.js"
+      },
+      "./barcode/Code128": {
+        "types": "./dist/barcode/Code128.d.ts",
+        "default": "./dist/barcode/Code128.js"
+      },
+      "./barcode/Code39": {
+        "types": "./dist/barcode/Code39.d.ts",
+        "default": "./dist/barcode/Code39.js"
+      },
+      "./barcode/Ean13": {
+        "types": "./dist/barcode/Ean13.d.ts",
+        "default": "./dist/barcode/Ean13.js"
+      },
+      "./barcode/Ean8": {
+        "types": "./dist/barcode/Ean8.d.ts",
+        "default": "./dist/barcode/Ean8.js"
+      },
+      "./barcode/Error": {
+        "types": "./dist/barcode/Error.d.ts",
+        "default": "./dist/barcode/Error.js"
+      },
+      "./barcode/Itf14": {
+        "types": "./dist/barcode/Itf14.d.ts",
+        "default": "./dist/barcode/Itf14.js"
+      },
+      "./barcode/Model": {
+        "types": "./dist/barcode/Model.d.ts",
+        "default": "./dist/barcode/Model.js"
+      },
+      "./barcode/Qr": {
+        "types": "./dist/barcode/Qr.d.ts",
+        "default": "./dist/barcode/Qr.js"
+      },
+      "./barcode/Render": {
+        "types": "./dist/barcode/Render.d.ts",
+        "default": "./dist/barcode/Render.js"
+      },
+      "./barcode/UpcA": {
+        "types": "./dist/barcode/UpcA.d.ts",
+        "default": "./dist/barcode/UpcA.js"
       },
       "./units": {
         "types": "./dist/units/index.d.ts",
