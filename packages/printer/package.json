@@ -1,0 +1,89 @@
+{
+  "name": "@recipt/printer",
+  "version": "0.0.0",
+  "private": true,
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./Doc": "./src/Doc.ts",
+    "./Error": "./src/Error.ts",
+    "./EscPos": "./src/EscPos.ts",
+    "./StarPrnt": "./src/StarPrnt.ts",
+    "./Svg": "./src/Svg.ts",
+    "./Text": "./src/Text.ts",
+    "./Transport": "./src/Transport.ts",
+    "./Router": "./src/Router.ts",
+    "./transport/Memory": "./src/transport/Memory.ts",
+    "./transport/Tcp": "./src/transport/Tcp.ts",
+    "./transport/WebSerial": "./src/transport/WebSerial.ts",
+    "./transport/WebUsb": "./src/transport/WebUsb.ts"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./Doc": {
+        "types": "./dist/Doc.d.ts",
+        "default": "./dist/Doc.js"
+      },
+      "./Error": {
+        "types": "./dist/Error.d.ts",
+        "default": "./dist/Error.js"
+      },
+      "./EscPos": {
+        "types": "./dist/EscPos.d.ts",
+        "default": "./dist/EscPos.js"
+      },
+      "./StarPrnt": {
+        "types": "./dist/StarPrnt.d.ts",
+        "default": "./dist/StarPrnt.js"
+      },
+      "./Svg": {
+        "types": "./dist/Svg.d.ts",
+        "default": "./dist/Svg.js"
+      },
+      "./Text": {
+        "types": "./dist/Text.d.ts",
+        "default": "./dist/Text.js"
+      },
+      "./Transport": {
+        "types": "./dist/Transport.d.ts",
+        "default": "./dist/Transport.js"
+      },
+      "./Router": {
+        "types": "./dist/Router.d.ts",
+        "default": "./dist/Router.js"
+      },
+      "./transport/Memory": {
+        "types": "./dist/transport/Memory.d.ts",
+        "default": "./dist/transport/Memory.js"
+      },
+      "./transport/Tcp": {
+        "types": "./dist/transport/Tcp.d.ts",
+        "default": "./dist/transport/Tcp.js"
+      },
+      "./transport/WebSerial": {
+        "types": "./dist/transport/WebSerial.d.ts",
+        "default": "./dist/transport/WebSerial.js"
+      },
+      "./transport/WebUsb": {
+        "types": "./dist/transport/WebUsb.d.ts",
+        "default": "./dist/transport/WebUsb.js"
+      }
+    }
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && node ../../tools/build/rewrite-declaration-imports.ts dist"
+  },
+  "dependencies": {
+    "@recipt/core": "workspace:*",
+    "@recipt/money": "workspace:*",
+    "effect": "catalog:"
+  }
+}

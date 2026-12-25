@@ -137,4 +137,17 @@ clone_source dinerojs dinero.js https://github.com/dinerojs/dinero.js.git "${DIN
 
 require_version dinerojs dinero.js . "${DINERO_VERSION}"
 
+# Reference-only. ReceiptPrinterEncoder (MIT) is read for ESC/POS, StarLine and StarPRNT byte
+# command semantics and is never imported.
+PRINTER_ENCODER_VERSION="4.0.0"
+
+PRINTER_ENCODER_REF="v${PRINTER_ENCODER_VERSION}"
+
+require_tag at-point-of-sale ReceiptPrinterEncoder https://github.com/at-point-of-sale/ReceiptPrinterEncoder.git "${PRINTER_ENCODER_REF}"
+
+clone_source at-point-of-sale ReceiptPrinterEncoder https://github.com/at-point-of-sale/ReceiptPrinterEncoder.git "${PRINTER_ENCODER_REF}" \
+  "Reference-only ReceiptPrinterEncoder ${PRINTER_ENCODER_VERSION} (MIT): read for ESC/POS, StarLine and StarPRNT encoding semantics. Never a dependency."
+
+require_version at-point-of-sale ReceiptPrinterEncoder . "${PRINTER_ENCODER_VERSION}"
+
 echo "done — agent sources under ${PREFIX}"

@@ -370,6 +370,18 @@ importers:
         specifier: 'catalog:'
         version: 4.2.1
 
+  packages/printer:
+    dependencies:
+      '@recipt/core':
+        specifier: workspace:*
+        version: link:../core
+      '@recipt/money':
+        specifier: workspace:*
+        version: link:../money
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.1
+
   packages/units:
     dependencies:
       '@recipt/money':

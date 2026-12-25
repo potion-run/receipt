@@ -84,3 +84,9 @@
 - [x] End-to-end cross-module integration test suites (full Restaurant POS shift lifecycle through Z-report & double-entry journal; full cross-border Shopify checkout through FX, promo solver, exchange, marketplace split & receipt text).
 - [x] Concise `README.md` for every package (`packages/*/README.md`) and updated root `README.md` with runnable quick-start and Dinero.js migration guide.
 - [x] `.github/workflows/ci.yml` running `build`, `format:check`, `typecheck`, `lint`, `integrity`, `test`, `formal:check`, plus `pnpm pack` external-consumer smoke test.
+
+## Milestone 15 — `@recipt/printer` (Thermal Receipt & Kitchen Printer Engine)
+- [x] Composable `Doc` layout AST (inspired by `@effect/printer`: `Text`, `Columns`, `Rule`, `Feed`, `Style`, `Align`, `Barcode`, `QrCode`, `RasterImage`, `Cut`, `CashDrawerPulse`, `Beep`) + mappers from `@recipt/core` (`fromReceipt`, `fromKitchenTicket`, `fromShiftReport`).
+- [x] Pure protocol encoders (`Doc -> Uint8Array` / `string`): `EscPos` and `StarPrnt` (ported from MIT `ReceiptPrinterEncoder`), plus `Text` and `Svg` preview renderers.
+- [x] `PrinterTransport` (`Context.Service`) with tree-shakeable adapters (`Memory`, `Tcp` port 9100, `WebSerial`, `WebUsb`) and resilient multi-station `Router` (`receipt` / `kitchen` / `bar`) using `Effect.retry` + `Schedule`.
+

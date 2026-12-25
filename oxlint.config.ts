@@ -302,6 +302,27 @@ export default defineConfig({
       },
     },
     {
+      files: ["packages/printer/src/**"],
+      rules: {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            patterns: [
+              {
+                regex: "^effect$",
+                message:
+                  "Import from tree-shakeable subpaths (e.g. 'effect/Effect') instead of the root 'effect' barrel.",
+              },
+              {
+                regex: "^(@recipt/(presets|persistence)|effect/(sql|persistence))(/|$)",
+                message: "@recipt/printer must not depend on presets or persistence/sql.",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
       // The shared test override, merged across anti-slop-effect, cevr and enfect.
       files: ["**/*.test.*", "**/*.spec.*", "**/test/**", "**/tests/**", "**/__tests__/**"],
       rules: {

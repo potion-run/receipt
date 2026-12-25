@@ -18,6 +18,7 @@ const PACKAGE_NAMES: ReadonlyArray<string> = [
   "@recipt/core",
   "@recipt/presets",
   "@recipt/persistence",
+  "@recipt/printer",
 ];
 
 const root = fileURLToPath(new URL("..", import.meta.url));

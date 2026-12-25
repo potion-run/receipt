@@ -8,7 +8,8 @@ A pnpm monorepo built on Effect v4 (`effect` catalog pin) for composable pricing
 - `packages/units` (`@recipt/units`) — Exact commerce `Quantity` & `Rate` (`per`/`at`, `effect/Rational`). Depends only on `effect` and `@recipt/money`.
 - `packages/core` (`@recipt/core`) — Pricing models, rules, pipelines, tax/discount/fee primitives, immutable `ReceiptSnapshot`. Pure & storage-agnostic.
 - `packages/presets` (`@recipt/presets`) — E-commerce, Retail POS, and Restaurant POS pipelines built solely from `@recipt/core`.
-- `packages/persistence` (`@recipt/persistence`) — Optional store ports & adapters (deferred).
+- `packages/printer` (`@recipt/printer`) — Composable receipt `Doc` AST, pure ESC/POS & StarPRNT byte encoders, SVG/text previewers, and pluggable `PrinterTransport` adapters.
+- `packages/persistence` (`@recipt/persistence`) — Optional store ports & adapters.
 - `examples/*` — Runnable usage examples.
 
 ## Docs
@@ -40,3 +41,4 @@ Reference-only shallow clones live under `.agent_sources/github.com/<owner>/<rep
 
 - `Effect-TS/effect` — Effect v4 source (`packages/effect/src/`, `LLMS.md`, `packages/tools/oxc/oxlintrc.json`).
 - `dinerojs/dinero.js` (`v2.0.2`) — Money, scale, rounding, and allocation semantics.
+- `at-point-of-sale/ReceiptPrinterEncoder` (`v4.0.0`, MIT) — ESC/POS, StarLine, and StarPRNT byte encoding semantics.
