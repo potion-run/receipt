@@ -181,32 +181,33 @@ const isReceiptExchangeInput = (
   value: ExchangeInput | Money.Money<string>,
 ): value is ReceiptExchangeRequest => Predicate.hasProperty(value, "returned");
 
+const detailsOptions = (details?: ExchangeDetails): ExchangeOptions => {
+  if (details === undefined) {
+    return {};
+  }
+
+  const taxPercentProps =
+    details.taxPercent === undefined ? {} : { taxPercent: details.taxPercent };
+
+  const issueStoreCreditProps =
+    details.issueStoreCredit === undefined ? {} : { issueStoreCredit: details.issueStoreCredit };
+
+  return { ...taxPercentProps, ...issueStoreCreditProps };
+};
+
 const resolvePositionalOptions = (
   third?: RestockingFee | ExchangeOptions,
   fourth?: ExchangeDetails,
 ): ExchangeOptions => {
   if (third !== undefined && Schema.is(RestockingFee)(third)) {
-    return fourth === undefined
-      ? { restockingFee: third }
-      : {
-          restockingFee: third,
-          taxPercent: fourth.taxPercent,
-          issueStoreCredit: fourth.issueStoreCredit,
-        };
+    return { restockingFee: third, ...detailsOptions(fourth) };
   }
 
   if (third !== undefined) {
     return third;
   }
 
-  if (fourth === undefined) {
-    return {};
-  }
-
-  return {
-    taxPercent: fourth.taxPercent,
-    issueStoreCredit: fourth.issueStoreCredit,
-  };
+  return detailsOptions(fourth);
 };
 
 export function evaluateExchange(

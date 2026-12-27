@@ -84,7 +84,7 @@ const activeIndices = (weights: ReadonlyArray<bigint>): Array<number> => {
   const indices: Array<number> = [];
 
   for (let index = 0; index < weights.length; index += 1) {
-    const weight = weights[index];
+    const weight = weights[index] ?? 0n;
 
     if (weight > 0n) {
       indices.push(index);
@@ -133,12 +133,12 @@ const remainderOrder = (
   }
 
   if (strategy === "highest-value") {
-    return Array.sortWith(active, (index) => [weights[index], index] as const, compareWeight);
+    return Array.sortWith(active, (index) => [weights[index] ?? 0n, index] as const, compareWeight);
   }
 
   return Array.sortWith(
     active,
-    (index) => [(absoluteAmount * weights[index]) % total, index] as const,
+    (index) => [(absoluteAmount * (weights[index] ?? 0n)) % total, index] as const,
     compareWeight,
   );
 };
@@ -169,7 +169,11 @@ const allocateShares = (
   while (remainder > 0n && ordered.length > 0) {
     const index = ordered[cursor % ordered.length];
 
-    shares[index] += 1n;
+    if (index === undefined) {
+      break;
+    }
+
+    shares[index] = (shares[index] ?? 0n) + 1n;
     remainder -= 1n;
     cursor += 1;
   }

@@ -298,6 +298,11 @@ export const parseEan13Variable = <C extends string = string>(
     const gtinCheckDigit = Str.slice(barcode, 12, 13);
     const internal = yield* resolveInternalCheckDigit(template, payload);
 
+    const internalCheckDigitProps =
+      internal.internalCheckDigit === undefined
+        ? {}
+        : { internalCheckDigit: internal.internalCheckDigit };
+
     const base: Ean13VariableResult<C> = {
       barcode,
       prefix,
@@ -307,7 +312,7 @@ export const parseEan13Variable = <C extends string = string>(
       rawValue: payload,
       dataDigits: internal.dataDigits,
       gtinCheckDigit,
-      internalCheckDigit: internal.internalCheckDigit,
+      ...internalCheckDigitProps,
     };
 
     if (template.kind === "price-minor-units") {
@@ -674,9 +679,10 @@ export const fromGs1Message = <C extends string = string>(
 ): Effect.Effect<Gs1TradeItem, Gs1CommerceError> =>
   Effect.gen(function* () {
     const referenceYear = yield* resolveReferenceYear(options?.referenceYear);
+    const currencyProps = options?.currency === undefined ? {} : { currency: options.currency };
 
     const context: ResolvedGs1Context = {
-      currency: options?.currency,
+      ...currencyProps,
       referenceYear,
     };
 

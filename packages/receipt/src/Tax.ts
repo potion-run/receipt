@@ -113,22 +113,32 @@ export const customerExemption = (input: Omit<TaxExemptionInput, "scope">): Mode
 export const orderExemption = (input: Omit<TaxExemptionInput, "scope">): Model.TaxExemption =>
   exemption({ ...input, scope: "order" });
 
-export const reverseChargeExemption = (input: ReverseChargeInput): Model.TaxExemption =>
-  exemption({
+export const reverseChargeExemption = (input: ReverseChargeInput): Model.TaxExemption => {
+  const customerIdProps = input.customerId === undefined ? {} : { customerId: input.customerId };
+  const orderIdProps = input.orderId === undefined ? {} : { orderId: input.orderId };
+
+  const supplierVatIdProps =
+    input.supplierVatId === undefined ? {} : { supplierVatId: input.supplierVatId };
+
+  const issuedAtProps = input.issuedAt === undefined ? {} : { issuedAt: input.issuedAt };
+  const expiresAtProps = input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt };
+
+  return exemption({
+    ...customerIdProps,
+    ...orderIdProps,
+    ...supplierVatIdProps,
+    ...issuedAtProps,
+    ...expiresAtProps,
     certificateId: input.certificateId,
     reason: input.reason ?? `reverse-charge-${input.regime}`,
     scope: input.scope ?? "customer",
-    customerId: input.customerId,
-    orderId: input.orderId,
     jurisdiction: input.jurisdiction ?? Str.toUpperCase(input.regime),
     customerVatId: input.customerVatId,
-    supplierVatId: input.supplierVatId,
     reverseCharge: true,
     regime: input.regime,
     certificateType: "reverse-charge",
-    issuedAt: input.issuedAt,
-    expiresAt: input.expiresAt,
   });
+};
 
 export class TaxCategory extends Schema.Class<TaxCategory, { readonly brand: unique symbol }>(
   "TaxCategory",
