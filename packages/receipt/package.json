@@ -75,6 +75,7 @@
     "./money/Format": "./src/money/Format.ts",
     "./money/Money": "./src/money/Money.ts",
     "./money/Rounding": "./src/money/Rounding.ts",
+    "./money/currencies/Registry": "./src/money/currencies/Registry.ts",
     "./money/currencies/*": "./src/money/currencies/*.ts",
     "./barcode": "./src/barcode/index.ts",
     "./barcode/CheckDigit": "./src/barcode/CheckDigit.ts",
@@ -287,6 +288,10 @@
       "./money/Rounding": {
         "types": "./dist/money/Rounding.d.ts",
         "default": "./dist/money/Rounding.js"
+      },
+      "./money/currencies/Registry": {
+        "types": "./dist/money/currencies/Registry.d.ts",
+        "default": "./dist/money/currencies/Registry.js"
       },
       "./money/currencies/*": {
         "types": "./dist/money/currencies/*.d.ts",

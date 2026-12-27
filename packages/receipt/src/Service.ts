@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import type * as DateTime from "effect/DateTime";
 import type { Effect } from "effect/Effect";
 import type { Option } from "effect/Option";
 import type { Rational } from "effect/Rational";
@@ -23,10 +24,27 @@ export class PriceBook extends Context.Service<
   }
 >()("@potion.run/receipt/Service/PriceBook") {}
 
+export interface TaxContext {
+  readonly line?: {
+    readonly id: string;
+    readonly sku?: string;
+    readonly name: string;
+    readonly taxCategory?: string;
+  };
+  readonly jurisdiction?: string;
+  readonly region?: string;
+  readonly customerTaxId?: string;
+  readonly asOf?: DateTime.Utc;
+  readonly metadata?: Readonly<Record<string, string>>;
+}
+
 export class TaxResolver extends Context.Service<
   TaxResolver,
   {
-    readonly resolve: (category: Option<string>) => Effect<ReadonlyArray<TaxRate>>;
+    readonly resolve: (
+      category: Option<string>,
+      context?: TaxContext,
+    ) => Effect<ReadonlyArray<TaxRate>>;
   }
 >()("@potion.run/receipt/Service/TaxResolver") {}
 

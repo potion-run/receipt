@@ -183,7 +183,7 @@ const buildReceipt = (raw: RawReceipt): Effect.Effect<Model.ReceiptSnapshot, Pri
   return snapshotFromState(state);
 };
 
-type TenderKind = 0 | 1 | 2 | 3 | 4;
+type TenderKind = 0 | 1 | 2 | 3 | 4 | 5;
 
 interface RawTender {
   readonly kind: TenderKind;
@@ -210,6 +210,15 @@ const makeTender = (raw: RawTender, index: number): Tender.Tender => {
         amount,
         points: Count.each(raw.points),
         memberId: `member-${index + 1}`,
+      });
+    case 5:
+      return Tender.External.make({
+        id,
+        amount,
+        method: index % 2 === 0 ? "pix" : "lanka-qr",
+        category: index % 2 === 0 ? "qr" : "card",
+        provider: `provider-${index + 1}`,
+        reference: `ref-${index + 1}`,
       });
   }
 };
@@ -261,10 +270,10 @@ const rawReceiptArb: Arbitrary.Arbitrary<RawReceipt> = Arbitrary.map(
   }),
 );
 
-const tenderKinds: ReadonlyArray<TenderKind> = [0, 1, 2, 3, 4];
+const tenderKinds: ReadonlyArray<TenderKind> = [0, 1, 2, 3, 4, 5];
 
 const kindArb: Arbitrary.Arbitrary<TenderKind> = Arbitrary.map(
-  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }))),
+  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 }))),
   (index) => tenderKinds[index] ?? 0,
 );
 
@@ -500,6 +509,125 @@ describe("Tender settlement", () => {
     expect(fromState.amountPaid.amount).toBe(500n);
   });
 
+  it("scopes cash rounding to the cash portion when combined with external tenders", () => {
+    const receipt = Effect.runSync(snapshotFromState(simpleState(1233n, CAD)));
+    const rules = [CashRounding.rule("cash", makeMoney(5n, CAD))];
+
+    const external = Tender.External.make({
+      id: "external-1",
+      amount: makeMoney(1000n, CAD),
+      method: "pix",
+      category: "qr",
+    });
+
+    const overpaid = Effect.runSync(
+      Tender.settle(
+        receipt,
+        [external, Tender.Cash.make({ id: "cash-1", amount: makeMoney(500n, CAD) })],
+        { rounding: rules },
+      ),
+    );
+
+    expect(overpaid.cashRoundingDelta.amount).toBe(2n);
+    expect(overpaid.amountPaid.amount).toBe(1500n);
+    expect(overpaid.changeDue.amount).toBe(265n);
+    expect(overpaid.balanceDue.amount).toBe(0n);
+    expect(overpaid.rounding[0]?.original.amount).toBe(233n);
+    expect(overpaid.rounding[0]?.rounded.amount).toBe(235n);
+
+    const partial = Effect.runSync(
+      Tender.settle(
+        receipt,
+        [external, Tender.Cash.make({ id: "cash-1", amount: makeMoney(100n, CAD) })],
+        { rounding: rules },
+      ),
+    );
+
+    expect(partial.cashRoundingDelta.amount).toBe(0n);
+    expect(partial.amountPaid.amount).toBe(1100n);
+    expect(partial.changeDue.amount).toBe(0n);
+    expect(partial.balanceDue.amount).toBe(133n);
+  });
+
+  it("rejects blank external tender methods", () => {
+    const receipt = Effect.runSync(snapshotFromState(simpleState(1000n)));
+
+    for (const method of ["", "   "]) {
+      const failure = Effect.runSync(
+        Tender.settle(receipt, [
+          Tender.External.make({ id: "external-1", amount: makeMoney(1000n), method }),
+        ]).pipe(Effect.flip),
+      );
+
+      expect(Predicate.isTagged(failure, "InvalidPricingStateError")).toBe(true);
+    }
+  });
+
+  it("classifies tenders through shared exhaustive helpers", () => {
+    const external = Tender.External.make({
+      id: "external-1",
+      amount: makeMoney(100n),
+      method: "pix",
+      label: "PIX",
+    });
+
+    expect(Tender.isCash(Tender.Cash.make({ id: "cash-1", amount: makeMoney(100n) }))).toBe(true);
+    expect(Tender.isCash(external)).toBe(false);
+    expect(Tender.kind(Tender.Cash.make({ id: "cash-1", amount: makeMoney(100n) }))).toBe("cash");
+    expect(Tender.kind(Tender.Card.make({ id: "card-1", amount: makeMoney(100n) }))).toBe("card");
+    expect(Tender.kind(Tender.GiftCard.make({ id: "gift-1", amount: makeMoney(100n) }))).toBe(
+      "gift-card",
+    );
+    expect(Tender.kind(Tender.StoreCredit.make({ id: "credit-1", amount: makeMoney(100n) }))).toBe(
+      "store-credit",
+    );
+    expect(
+      Tender.kind(Tender.LoyaltyPoints.make({ id: "points-1", amount: makeMoney(100n) })),
+    ).toBe("loyalty-points");
+    expect(Tender.kind(external)).toBe("pix");
+
+    expect(Tender.label(Tender.Cash.make({ id: "cash-1", amount: makeMoney(100n) }))).toBe("Cash");
+    expect(
+      Tender.label(
+        Tender.Card.make({ id: "card-1", amount: makeMoney(100n), reference: "auth-1" }),
+      ),
+    ).toBe("Card auth-1");
+    expect(
+      Tender.label(Tender.GiftCard.make({ id: "gift-1", amount: makeMoney(100n), code: "gc-1" })),
+    ).toBe("Gift card gc-1");
+    expect(
+      Tender.label(
+        Tender.StoreCredit.make({ id: "credit-1", amount: makeMoney(100n), accountId: "acct-1" }),
+      ),
+    ).toBe("Store credit acct-1");
+    expect(
+      Tender.label(
+        Tender.LoyaltyPoints.make({
+          id: "points-1",
+          amount: makeMoney(100n),
+          memberId: "member-1",
+        }),
+      ),
+    ).toBe("Loyalty points member-1");
+    expect(Tender.label(external)).toBe("PIX");
+    expect(
+      Tender.label(
+        Tender.External.make({
+          id: "external-1",
+          amount: makeMoney(100n),
+          method: "pix",
+          label: "PIX",
+          reference: "ref-1",
+        }),
+      ),
+    ).toBe("PIX ref-1");
+    expect(
+      Tender.label(
+        Tender.External.make({ id: "external-2", amount: makeMoney(100n), method: "upi" }),
+      ),
+    ).toBe("upi");
+  });
+
   it("rejects negative tender amounts and currency mismatches", () => {
     const receipt = Effect.runSync(snapshotFromState(simpleState(1000n)));
 
@@ -531,6 +659,17 @@ describe("Tender settlement", () => {
         amount: makeMoney(500n),
         points: Count.each(50),
         memberId: "member-1",
+      }),
+      Tender.External.make({ id: "external-1", amount: makeMoney(600n), method: "pix" }),
+      Tender.External.make({
+        id: "external-2",
+        amount: makeMoney(700n),
+        method: "lanka-qr",
+        category: "qr",
+        provider: "lanka-pay",
+        label: "Lanka QR",
+        reference: "qr-ref-1",
+        metadata: { terminal: "pos-1" },
       }),
     ];
 

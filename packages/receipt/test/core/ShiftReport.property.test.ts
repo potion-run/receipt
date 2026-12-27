@@ -395,6 +395,157 @@ const runProperty = <A, E>(
 const totalOf = (values: ReadonlyArray<bigint>): bigint =>
   Array.reduce(values, 0n, (total, value) => total + value);
 
+const flowTenderKinds: ReadonlyArray<0 | 1 | 2 | 3 | 4> = [0, 1, 2, 3, 4];
+
+const flowRefundKinds: ReadonlyArray<string> = ["legacy", "cash", "card", "gift-card", "lanka-qr"];
+
+const flowTenderKindArb = Arbitrary.map(
+  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }))),
+  (index) => flowTenderKinds[index] ?? 0,
+);
+
+const flowRefundKindArb = Arbitrary.map(
+  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4 }))),
+  (index) => flowRefundKinds[index],
+);
+
+const flowTenderAmountArb = Arbitrary.schema(
+  Schema.BigInt.check(Schema.isBetweenBigInt({ minimum: 0n, maximum: 15000n })),
+);
+
+const flowRefundAmountArb = Arbitrary.schema(
+  Schema.BigInt.check(Schema.isBetweenBigInt({ minimum: 0n, maximum: 5000n })),
+);
+
+const flowTenderArb = Arbitrary.map(
+  Arbitrary.all([flowTenderKindArb, flowTenderAmountArb]),
+  ([kind, amount]) => ({ kind, amount }),
+);
+
+const flowRefundArb = Arbitrary.map(
+  Arbitrary.all([flowRefundKindArb, flowRefundAmountArb]),
+  ([payoutKind, amount]) => ({ payoutKind, amount }),
+);
+
+interface CashFlowCase {
+  readonly tenders: ReadonlyArray<{
+    readonly kind: 0 | 1 | 2 | 3 | 4;
+    readonly amount: bigint;
+  }>;
+  readonly refunds: ReadonlyArray<{
+    readonly payoutKind: string;
+    readonly amount: bigint;
+  }>;
+  readonly openingFloat: bigint;
+  readonly payIns: ReadonlyArray<bigint>;
+  readonly payOuts: ReadonlyArray<bigint>;
+  readonly cashDrops: ReadonlyArray<bigint>;
+  readonly countedCash: bigint;
+}
+
+const cashFlowCaseArb: Arbitrary.Arbitrary<CashFlowCase> = Arbitrary.map(
+  Arbitrary.all([
+    Arbitrary.array(flowTenderArb, { minLength: 1, maxLength: 4 }),
+    Arbitrary.array(flowRefundArb, { minLength: 0, maxLength: 3 }),
+    Arbitrary.schema(Schema.BigInt.check(Schema.isBetweenBigInt({ minimum: 0n, maximum: 20000n }))),
+    amountListArb,
+    amountListArb,
+    amountListArb,
+    Arbitrary.schema(Schema.BigInt.check(Schema.isBetweenBigInt({ minimum: 0n, maximum: 30000n }))),
+  ]),
+  ([tenders, refunds, openingFloat, payIns, payOuts, cashDrops, countedCash]) => ({
+    tenders,
+    refunds,
+    openingFloat,
+    payIns,
+    payOuts,
+    cashDrops,
+    countedCash,
+  }),
+);
+
+const flowTenderKindOf = (kind: CashFlowCase["tenders"][number]["kind"]): string => {
+  switch (kind) {
+    case 0:
+      return "cash";
+    case 1:
+      return "card";
+    case 2:
+      return "pix";
+    case 3:
+      return "upi";
+    case 4:
+      return "lanka-qr";
+  }
+};
+
+const makeFlowTender = (raw: CashFlowCase["tenders"][number], index: number): Tender.Tender => {
+  const id = `flow-tender-${index + 1}`;
+  const amount = makeMoney(raw.amount);
+
+  switch (raw.kind) {
+    case 0:
+      return Tender.Cash.make({ id, amount });
+    case 1:
+      return Tender.Card.make({ id, amount });
+    case 2:
+      return Tender.External.make({ id, amount, method: "pix" });
+    case 3:
+      return Tender.External.make({ id, amount, method: "upi" });
+    case 4:
+      return Tender.External.make({ id, amount, method: "lanka-qr" });
+  }
+};
+
+const makeFlowRefund = (raw: CashFlowCase["refunds"][number], index: number): Refund.Refund => {
+  const base = makeRefund(raw.amount, index);
+
+  return raw.payoutKind === "legacy" ? base : Refund.withPayoutKind(base, raw.payoutKind);
+};
+
+const buildCashFlowSummary = (
+  raw: CashFlowCase,
+): Effect.Effect<ShiftReport.ShiftSummary, PricingError> =>
+  Effect.gen(function* () {
+    const receipt = yield* buildReceipt({
+      unitPrice: 10000n,
+      quantity: 1,
+      discount: 0n,
+      fee: 0n,
+      tip: 0n,
+      rounding: 0n,
+      taxLines: [],
+    });
+
+    const tenders = Array.map(raw.tenders, (tender, index) => makeFlowTender(tender, index));
+    const settlement = yield* Tender.settle(receipt, tenders);
+    const refunds = Array.map(raw.refunds, (refund, index) => makeFlowRefund(refund, index));
+
+    const drawerEvents: ReadonlyArray<ShiftReport.DrawerEvent> = [
+      ShiftReport.OpeningFloat.make({ id: "opening-float", amount: makeMoney(raw.openingFloat) }),
+      ...Array.map(raw.payIns, (amount, index) =>
+        ShiftReport.PayIn.make({ id: `pay-in-${index + 1}`, amount: makeMoney(amount) }),
+      ),
+      ...Array.map(raw.payOuts, (amount, index) =>
+        ShiftReport.PayOut.make({ id: `pay-out-${index + 1}`, amount: makeMoney(amount) }),
+      ),
+      ...Array.map(raw.cashDrops, (amount, index) =>
+        ShiftReport.CashDrop.make({ id: `cash-drop-${index + 1}`, amount: makeMoney(amount) }),
+      ),
+    ];
+
+    const input = ShiftReport.ShiftInput.make({
+      currency: USD,
+      receipts: [receipt],
+      settlements: [settlement],
+      refunds,
+      drawerEvents,
+      countedCash: makeMoney(raw.countedCash),
+    });
+
+    return yield* ShiftReport.summarize(input);
+  });
+
 describe("ShiftReport", () => {
   it("summarizes mixed receipts, settlements, refunds, and drawer events", () => {
     const input = Effect.runSync(
@@ -505,6 +656,187 @@ describe("ShiftReport", () => {
           summary.cashDrops.amount === totalOf(raw.drawer.cashDrops) &&
           summary.cashRefunded.amount === totalOf(raw.refundAmounts) &&
           summary.countedCash.amount === raw.drawer.countedCash
+        );
+      }),
+    );
+  });
+
+  it("deducts only cash refunds from the expected cash drawer", () => {
+    const buildSummary = (payoutKind: string): ShiftReport.ShiftSummary =>
+      Effect.runSync(
+        Effect.gen(function* () {
+          const receipt = yield* buildReceipt({
+            unitPrice: 8000n,
+            quantity: 1,
+            discount: 0n,
+            fee: 0n,
+            tip: 0n,
+            rounding: 0n,
+            taxLines: [],
+          });
+
+          const settlement = yield* Tender.settle(receipt, [
+            Tender.Cash.make({ id: "cash-1", amount: makeMoney(10000n) }),
+          ]);
+
+          const refund = yield* Refund.partial(receipt, makeMoney(3000n));
+
+          const refundWithKind =
+            payoutKind === "legacy" ? refund : Refund.withPayoutKind(refund, payoutKind);
+
+          return yield* ShiftReport.summarize(
+            ShiftReport.ShiftInput.make({
+              currency: USD,
+              receipts: [receipt],
+              settlements: [settlement],
+              refunds: [refundWithKind],
+              drawerEvents: [
+                ShiftReport.OpeningFloat.make({
+                  id: "opening-float",
+                  amount: makeMoney(10000n),
+                }),
+              ],
+              countedCash: makeMoney(10000n),
+            }),
+          );
+        }),
+      );
+
+    const cardSummary = buildSummary("card");
+    expect(cardSummary.refundTotal.amount).toBe(3000n);
+    expect(cardSummary.cashRefunded.amount).toBe(0n);
+    expect(cardSummary.nonCashRefunded.amount).toBe(3000n);
+    expect(cardSummary.expectedCashDrawer.amount).toBe(18000n);
+
+    const cashSummary = buildSummary("cash");
+    expect(cashSummary.cashRefunded.amount).toBe(3000n);
+    expect(cashSummary.nonCashRefunded.amount).toBe(0n);
+    expect(cashSummary.expectedCashDrawer.amount).toBe(15000n);
+
+    const legacySummary = buildSummary("legacy");
+    expect(legacySummary.cashRefunded.amount).toBe(3000n);
+    expect(legacySummary.nonCashRefunded.amount).toBe(0n);
+    expect(legacySummary.expectedCashDrawer.amount).toBe(15000n);
+  });
+
+  it("groups external tenders by method after built-in tender kinds", () => {
+    const receipt = Effect.runSync(buildReceipt(settlementBasisRaw));
+
+    const settlement = Effect.runSync(
+      Tender.settle(receipt, [
+        Tender.External.make({ id: "ext-upi", method: "upi", amount: makeMoney(200n) }),
+        Tender.Cash.make({ id: "cash-1", amount: makeMoney(100n) }),
+        Tender.External.make({ id: "ext-pix", method: "pix", amount: makeMoney(300n) }),
+        Tender.External.make({ id: "ext-pix-2", method: "pix", amount: makeMoney(100n) }),
+      ]),
+    );
+
+    const summary = Effect.runSync(
+      ShiftReport.summarize(
+        ShiftReport.ShiftInput.make({
+          currency: USD,
+          settlements: [settlement],
+        }),
+      ),
+    );
+
+    expect(
+      Array.map(summary.tenderTotals, (tender) => [tender.kind, tender.amount.amount]),
+    ).toEqual([
+      ["cash", 100n],
+      ["card", 0n],
+      ["gift-card", 0n],
+      ["store-credit", 0n],
+      ["loyalty-points", 0n],
+      ["pix", 400n],
+      ["upi", 200n],
+    ]);
+    expect(summary.cashReceived.amount).toBe(100n);
+  });
+
+  it("reconciles cash and non-cash refunds across mixed tenders and drawer events", () => {
+    runProperty(cashFlowCaseArb, (raw) =>
+      Effect.gen(function* () {
+        const summary = yield* buildCashFlowSummary(raw);
+
+        const expectedCashRefunded = totalOf(
+          Array.map(
+            Array.filter(
+              raw.refunds,
+              (refund) => refund.payoutKind === "legacy" || refund.payoutKind === "cash",
+            ),
+            (refund) => refund.amount,
+          ),
+        );
+
+        const expectedNonCashRefunded = totalOf(
+          Array.map(
+            Array.filter(
+              raw.refunds,
+              (refund) => refund.payoutKind !== "legacy" && refund.payoutKind !== "cash",
+            ),
+            (refund) => refund.amount,
+          ),
+        );
+
+        const plusOpening = yield* Money.add(summary.openingFloat, summary.cashReceived);
+        const minusChange = yield* Money.subtract(plusOpening, summary.cashChange);
+        const minusRefund = yield* Money.subtract(minusChange, summary.cashRefunded);
+        const plusPayIns = yield* Money.add(minusRefund, summary.payIns);
+        const minusPayOuts = yield* Money.subtract(plusPayIns, summary.payOuts);
+        const expected = yield* Money.subtract(minusPayOuts, summary.cashDrops);
+
+        const expectedVariance = yield* Money.subtract(
+          summary.countedCash,
+          summary.expectedCashDrawer,
+        );
+
+        const refundTotalCheck = yield* Money.add(summary.cashRefunded, summary.nonCashRefunded);
+
+        const expectedKinds = [
+          "cash",
+          "card",
+          "gift-card",
+          "store-credit",
+          "loyalty-points",
+          ...Array.filter(["lanka-qr", "pix", "upi"], (method) =>
+            Array.some(raw.tenders, (tender) => flowTenderKindOf(tender.kind) === method),
+          ),
+        ];
+
+        const expectedTenderTotals = Array.map(
+          expectedKinds,
+          (kind) =>
+            [
+              kind,
+              totalOf(
+                Array.map(
+                  Array.filter(raw.tenders, (tender) => flowTenderKindOf(tender.kind) === kind),
+                  (tender) => tender.amount,
+                ),
+              ),
+            ] as const,
+        );
+
+        const actualTenderTotals = Array.map(
+          summary.tenderTotals,
+          (tender) => [tender.kind, tender.amount.amount] as const,
+        );
+
+        return (
+          Money.equal(summary.expectedCashDrawer, expected) &&
+          Money.equal(summary.overShortVariance, expectedVariance) &&
+          Money.equal(summary.refundTotal, refundTotalCheck) &&
+          summary.cashRefunded.amount === expectedCashRefunded &&
+          summary.nonCashRefunded.amount === expectedNonCashRefunded &&
+          summary.cashReceived.amount ===
+            totalOf(
+              Array.map(
+                Array.filter(raw.tenders, (tender) => tender.kind === 0),
+                (tender) => tender.amount,
+              ),
+            ) &&
+          Equal.equals(actualTenderTotals, expectedTenderTotals)
         );
       }),
     );

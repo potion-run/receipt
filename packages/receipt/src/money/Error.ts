@@ -35,3 +35,10 @@ export class InvalidAmountError extends Schema.TaggedError<
 >()("InvalidAmountError", {
   amount: Schema.String,
 }) {}
+
+export class UnknownCurrencyError extends Schema.TaggedError<
+  UnknownCurrencyError,
+  { readonly brand: unique symbol }
+>()("UnknownCurrencyError", {
+  code: Schema.String,
+}) {}

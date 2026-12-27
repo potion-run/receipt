@@ -24,6 +24,7 @@ import * as Split from "../../src/Split.ts";
 import * as Tax from "../../src/Tax.ts";
 import * as Tip from "../../src/Tip.ts";
 import * as Count from "../../src/units/Count.ts";
+import * as Mass from "../../src/units/Mass.ts";
 
 const makeMoney = (currency: Currency, amount: bigint, scale = 2): Money.Money<string> =>
   Effect.runSync(Money.make(currency, amount, scale));
@@ -33,11 +34,18 @@ const makeLine = (
   unitPrice: bigint,
   quantity = 1,
   currency: Currency = USD,
+): Model.LineItem => makeQuantityLine(id, unitPrice, Count.each(quantity), currency);
+
+const makeQuantityLine = (
+  id: string,
+  unitPrice: bigint,
+  quantity: Model.LineItem["quantity"],
+  currency: Currency = USD,
 ): Model.LineItem =>
   Model.LineItem.make({
     id,
     name: id,
-    quantity: Count.each(quantity),
+    quantity,
     unitPrice: makeMoney(currency, unitPrice),
     modifiers: [],
   });
@@ -72,6 +80,31 @@ const sumAmounts = (
       amounts,
       () => zero,
       (total, amount) => Money.add(total, amount),
+    );
+  });
+
+const sequentialQuantityRefunds = (
+  state: Model.PricingState,
+  lineId: string,
+  quantities: ReadonlyArray<Model.LineItem["quantity"]>,
+  priorRefunds: ReadonlyArray<Refund.Refund>,
+): Effect.Effect<ReadonlyArray<Refund.Refund>, Refund.RefundError> =>
+  Effect.gen(function* () {
+    const [head, ...tail] = quantities;
+
+    if (head === undefined) {
+      return priorRefunds;
+    }
+
+    const refund = yield* Refund.byQuantities(state, [{ lineId, quantity: head }], {
+      priorRefunds,
+    });
+
+    return yield* sequentialQuantityRefunds(
+      state,
+      lineId,
+      tail,
+      Array.append(priorRefunds, refund),
     );
   });
 
@@ -318,6 +351,179 @@ describe("Refunds", () => {
   });
 });
 
+describe("Quantity refunds", () => {
+  const pricedQuantityCheck = () => {
+    const state = makeState([makeQuantityLine("line-1", 701n, Count.each(3))]);
+
+    const rule = Rule.sequence([
+      Discount.proRata(Discount.fixed(makeMoney(USD, 500n), "Coupon", "coupon")),
+      Tax.rule(taxTableFor(0.0825)),
+    ]);
+
+    return Effect.runSync(Pipeline.evaluate(rule, state));
+  };
+
+  it("returns partial quantities cumulatively with exact full totals", () => {
+    const state = pricedQuantityCheck();
+    const full = Effect.runSync(Refund.line(state, "line-1"));
+
+    const first = Effect.runSync(
+      Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(1) }]),
+    );
+
+    const second = Effect.runSync(
+      Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(1) }], {
+        priorRefunds: [first],
+      }),
+    );
+
+    const third = Effect.runSync(
+      Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(1) }], {
+        priorRefunds: [first, second],
+      }),
+    );
+
+    const parts = [first, second, third];
+    const total = Effect.runSync(sumAmounts(Array.map(parts, (refund) => refund.amount)));
+
+    const taxTotal = Effect.runSync(
+      sumAmounts(Array.map(parts, (refund) => refund.lines[0]?.tax ?? makeMoney(USD, 0n))),
+    );
+
+    const fullTax = full.lines[0]?.tax ?? makeMoney(USD, 0n);
+
+    expect(Money.equal(total, full.amount)).toBe(true);
+    expect(Money.equal(taxTotal, fullTax)).toBe(true);
+    expect(first.lines[0]?.quantity).toBeDefined();
+    expect(Equal.equals(first.lines[0]?.quantity, Count.each(1))).toBe(true);
+  });
+
+  it("tracks remaining mass quantities and rejects over-refunds", () => {
+    const state = makeState([makeQuantityLine("mass-1", 2400n, Mass.kilogram(1))]);
+
+    const first = Effect.runSync(
+      Refund.byQuantities(state, [{ lineId: "mass-1", quantity: Mass.grams(250) }]),
+    );
+
+    const remaining = Effect.runSync(Refund.remainingQuantities(state, [first]));
+    const remainingQuantity = remaining[0]?.quantity;
+
+    const over = Effect.runSync(
+      Refund.byQuantities(state, [{ lineId: "mass-1", quantity: Mass.grams(800) }], {
+        priorRefunds: [first],
+      }).pipe(Effect.flip),
+    );
+
+    expect(remaining[0]?.lineId).toBe("mass-1");
+    expect(remainingQuantity !== undefined).toBe(true);
+    expect(
+      remainingQuantity !== undefined && Equal.equals(remainingQuantity, Mass.grams(750)),
+    ).toBe(true);
+    expect(Predicate.isTagged(over, "InvalidPricingStateError")).toBe(true);
+  });
+
+  it("refunds part of a fully discounted line without dividing by zero", () => {
+    const state = makeState([makeQuantityLine("free-1", 1000n, Count.each(2))]);
+    const discounted = Effect.runSync(Pipeline.evaluate(Discount.percent(100), state));
+
+    const first = Effect.runSync(
+      Refund.byQuantities(discounted, [{ lineId: "free-1", quantity: Count.each(1) }]),
+    );
+
+    const remaining = Effect.runSync(Refund.remainingQuantities(discounted, [first]));
+    const remainingQuantity = remaining[0]?.quantity;
+
+    expect(first.amount.amount).toBe(0n);
+    expect(first.lines[0]?.gross.amount).toBe(1000n);
+    expect(first.lines[0]?.discounts.amount).toBe(1000n);
+    expect(remainingQuantity !== undefined && Equal.equals(remainingQuantity, Count.each(1))).toBe(
+      true,
+    );
+  });
+
+  it("rejects invalid quantity requests and mixed prior refunds", () => {
+    const state = pricedQuantityCheck();
+    const single = makeState([makeQuantityLine("line-1", 1000n, Count.each(2))]);
+    const partial = Effect.runSync(Refund.partial(single, makeMoney(USD, 500n)));
+    const legacyFull = Effect.runSync(Refund.line(single, "line-1"));
+    const remainingAfterFull = Effect.runSync(Refund.remainingQuantities(single, [legacyFull]));
+    const remainingAfterFullQuantity = remainingAfterFull[0]?.quantity;
+
+    const errors = [
+      Effect.runSync(Refund.byQuantities(state, []).pipe(Effect.flip)),
+      Effect.runSync(
+        Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(4) }]).pipe(
+          Effect.flip,
+        ),
+      ),
+      Effect.runSync(
+        Refund.byQuantities(state, [{ lineId: "missing", quantity: Count.each(1) }]).pipe(
+          Effect.flip,
+        ),
+      ),
+      Effect.runSync(
+        Refund.byQuantities(state, [
+          { lineId: "line-1", quantity: Count.each(1) },
+          { lineId: "line-1", quantity: Count.each(1) },
+        ]).pipe(Effect.flip),
+      ),
+      Effect.runSync(
+        Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(0) }]).pipe(
+          Effect.flip,
+        ),
+      ),
+      Effect.runSync(
+        Refund.byQuantities(state, [{ lineId: "line-1", quantity: Mass.grams(1) }]).pipe(
+          Effect.flip,
+        ),
+      ),
+      Effect.runSync(
+        Refund.byQuantities(single, [{ lineId: "line-1", quantity: Count.each(1) }], {
+          priorRefunds: [partial],
+        }).pipe(Effect.flip),
+      ),
+    ];
+
+    for (const error of errors) {
+      expect(Predicate.isTagged(error, "InvalidPricingStateError")).toBe(true);
+    }
+
+    expect(
+      remainingAfterFullQuantity !== undefined &&
+        Equal.equals(remainingAfterFullQuantity, Count.each(0)),
+    ).toBe(true);
+  });
+
+  it("supports payoutKind on refund builders and withPayoutKind", () => {
+    const state = pricedQuantityCheck();
+    const full = Effect.runSync(Refund.full(state, { payoutKind: "card", id: "refund-card" }));
+    const lineRefund = Effect.runSync(Refund.line(state, "line-1", "custom-line", "first"));
+    const linesRefund = Effect.runSync(Refund.lines(state, ["line-1"], { payoutKind: "lanka-qr" }));
+
+    const partial = Effect.runSync(
+      Refund.partial(state, makeMoney(USD, 100n), { payoutKind: "cash" }),
+    );
+
+    const updated = Refund.withPayoutKind(partial, "store-credit");
+
+    const quantity = Effect.runSync(
+      Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(1) }], {
+        payoutKind: "card",
+      }),
+    );
+
+    expect(full.id).toBe("refund-card");
+    expect(full.payoutKind).toBe("card");
+    expect(lineRefund.id).toBe("custom-line");
+    expect(lineRefund.payoutKind).toBeUndefined();
+    expect(linesRefund.payoutKind).toBe("lanka-qr");
+    expect(partial.payoutKind).toBe("cash");
+    expect(updated.payoutKind).toBe("store-credit");
+    expect(Money.equal(updated.amount, partial.amount)).toBe(true);
+    expect(quantity.payoutKind).toBe("card");
+  });
+});
+
 describe("Cash rounding", () => {
   it("rounds Swedish and Canadian cash to the nearest five cents", () => {
     const sek = Effect.runSync(CashRounding.round(makeMoney(SEK, 1298n), makeMoney(SEK, 5n)));
@@ -454,6 +660,46 @@ describe("split and refund property invariants", () => {
           Money.equal(partial.amount, partialAmount) &&
           Money.equal(partialLinesTotal, partialAmount)
         );
+      }),
+    );
+  });
+
+  it("sums partitioned quantity refunds to exact line amounts and taxes", () => {
+    runProperty(pricingCaseArb, (raw) =>
+      Effect.gen(function* () {
+        const state = yield* evaluateCase(raw);
+
+        const checks = yield* Effect.forEach(
+          state.lines,
+          (line, index) =>
+            Effect.gen(function* () {
+              const rawLine = raw.lines[index];
+
+              if (rawLine === undefined) {
+                return false;
+              }
+
+              const expected = yield* Refund.line(state, line.id);
+              const expectedLine = expected.lines[0];
+
+              if (expectedLine === undefined) {
+                return false;
+              }
+
+              const chunks = Array.makeBy(rawLine.quantity, () => Count.each(1));
+              const refunds = yield* sequentialQuantityRefunds(state, line.id, chunks, []);
+              const total = yield* sumAmounts(Array.map(refunds, (refund) => refund.amount));
+
+              const taxTotal = yield* sumAmounts(
+                Array.map(refunds, (refund) => refund.lines[0]?.tax ?? makeMoney(USD, 0n)),
+              );
+
+              return Money.equal(total, expected.amount) && Money.equal(taxTotal, expectedLine.tax);
+            }),
+          { concurrency: 1 },
+        );
+
+        return Array.every(checks, (check) => check);
       }),
     );
   });

@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vitest";
@@ -409,5 +410,169 @@ describe("pluggable services", () => {
 
     expect(Option.isSome(result.price)).toBe(true);
     expect(Option.isNone(result.rate)).toBe(true);
+  });
+});
+
+describe("context-aware tax resolvers", () => {
+  it("passes line and base context to TaxResolver for lines and taxable fees", () => {
+    const asOf = DateTime.makeUnsafe("2025-06-01T00:00:00.000Z");
+    const fallbackAsOf = DateTime.makeUnsafe("2024-01-01T00:00:00.000Z");
+
+    const state = Model.PricingState.make({
+      currency: USD,
+      lines: [
+        Model.LineItem.make({
+          id: "line-1",
+          sku: "SKU-1",
+          name: "Tea",
+          quantity: Count.each(1),
+          unitPrice: makeMoney(USD, 10000n),
+          modifiers: [],
+          taxCategory: "standard",
+        }),
+        Model.LineItem.make({
+          id: "line-2",
+          name: "Mystery",
+          quantity: Count.each(1),
+          unitPrice: makeMoney(USD, 5000n),
+          modifiers: [],
+        }),
+      ],
+      adjustments: [],
+      taxLines: [],
+      fees: [
+        Model.FeeLine.make({
+          id: "fee-1",
+          name: "Gift wrap",
+          amount: makeMoney(USD, 500n),
+          isTaxable: true,
+          isDiscountable: false,
+        }),
+      ],
+      tips: [],
+      rounding: [],
+    });
+
+    const seen: Array<{
+      readonly category: Option.Option<string>;
+      readonly context: Option.Option<Service.TaxContext>;
+    }> = [];
+
+    const resolver = {
+      resolve: (category: Option.Option<string>, context?: Service.TaxContext) => {
+        seen.push({ category, context: Option.fromUndefinedOr(context) });
+
+        if (context?.line?.sku === "SKU-1") {
+          return Effect.succeed([Tax.exclusiveRate("premium", "Premium tax", 0.1)]);
+        }
+
+        if (context?.line !== undefined) {
+          return Effect.succeed([Tax.exclusiveRate("standard", "Standard tax", 0.05)]);
+        }
+
+        return Effect.succeed([Tax.exclusiveRate("fee-tax", "Fee tax", 0.02)]);
+      },
+    };
+
+    const result = Effect.runSync(
+      Pipeline.evaluate(
+        Tax.fromResolverWith({
+          asOf: fallbackAsOf,
+          context: {
+            jurisdiction: "IN",
+            region: "IN-KA",
+            customerTaxId: "GSTIN-1",
+            metadata: { channel: "store" },
+            asOf,
+          },
+        }),
+        state,
+      ).pipe(Effect.provideService(Service.TaxResolver, resolver)),
+    );
+
+    expect(result.taxLines.length).toBe(3);
+    expect(result.taxLines[0]?.id).toBe("line-1:premium");
+    expect(result.taxLines[0]?.amount.amount).toBe(1000n);
+    expect(result.taxLines[1]?.id).toBe("line-2:standard");
+    expect(result.taxLines[1]?.amount.amount).toBe(250n);
+    expect(result.taxLines[2]?.id).toBe("fee-1:fee-tax");
+    expect(result.taxLines[2]?.amount.amount).toBe(10n);
+    expect(Effect.runSync(Ledger.tax(result)).amount).toBe(1260n);
+
+    const first = seen[0];
+    const firstContext = Option.getOrUndefined(first?.context ?? Option.none());
+
+    expect(Option.getOrUndefined(first?.category ?? Option.none())).toBe("standard");
+    expect(firstContext?.line?.id).toBe("line-1");
+    expect(firstContext?.line?.sku).toBe("SKU-1");
+    expect(firstContext?.line?.name).toBe("Tea");
+    expect(firstContext?.line?.taxCategory).toBe("standard");
+    expect(firstContext?.region).toBe("IN-KA");
+    expect(firstContext?.jurisdiction).toBe("IN");
+    expect(firstContext?.customerTaxId).toBe("GSTIN-1");
+    expect(firstContext?.metadata?.channel).toBe("store");
+    expect(firstContext?.asOf).toBe(asOf);
+
+    const second = seen[1];
+    const secondContext = Option.getOrUndefined(second?.context ?? Option.none());
+
+    expect(Option.isNone(second?.category ?? Option.none())).toBe(true);
+    expect(secondContext?.line?.id).toBe("line-2");
+    expect(secondContext?.line?.name).toBe("Mystery");
+    expect(secondContext?.line?.sku).toBeUndefined();
+    expect(secondContext?.line?.taxCategory).toBeUndefined();
+    expect(secondContext?.asOf).toBe(asOf);
+
+    const feeCall = seen[2];
+    const feeContext = Option.getOrUndefined(feeCall?.context ?? Option.none());
+
+    expect(Option.isNone(feeCall?.category ?? Option.none())).toBe(true);
+    expect(feeContext?.line).toBeUndefined();
+    expect(feeContext?.region).toBe("IN-KA");
+    expect(feeContext?.asOf).toBe(asOf);
+  });
+
+  it("coalesces context.asOf with options.asOf and forwards tax options", () => {
+    const resolver = {
+      resolve: () => Effect.succeed([Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)]),
+    };
+
+    const state = makeState(USD, [
+      makeLine("line-1", "Gadget", makeMoney(USD, 10000n), "standard"),
+    ]);
+
+    const exemption = Tax.orderExemption({
+      certificateId: "resale-1",
+      reason: "resale",
+      orderId: "order-1",
+      expiresAt: DateTime.makeUnsafe("2024-06-01T00:00:00.000Z"),
+    });
+
+    const validAsOf = DateTime.makeUnsafe("2024-01-01T00:00:00.000Z");
+    const expiredAsOf = DateTime.makeUnsafe("2024-07-01T00:00:00.000Z");
+
+    const exempted = Effect.runSync(
+      Pipeline.evaluate(Tax.fromResolverWith({ exemption, asOf: validAsOf }), state).pipe(
+        Effect.provideService(Service.TaxResolver, resolver),
+      ),
+    );
+
+    const expired = Effect.runSync(
+      Pipeline.evaluate(Tax.fromResolverWith({ exemption, asOf: expiredAsOf }), state).pipe(
+        Effect.provideService(Service.TaxResolver, resolver),
+      ),
+    );
+
+    const locked = Effect.runSync(
+      Pipeline.evaluate(Tax.fromResolverWith({ shelfPriceLocked: true }), state).pipe(
+        Effect.provideService(Service.TaxResolver, resolver),
+      ),
+    );
+
+    expect(exempted.taxLines.length).toBe(0);
+    expect(exempted.taxAudit?.[0]?.kind).toBe("exemption");
+    expect(expired.taxLines.length).toBe(1);
+    expect(locked.taxLines.length).toBe(1);
+    expect(locked.taxLines[0]?.included).toBe(true);
   });
 });

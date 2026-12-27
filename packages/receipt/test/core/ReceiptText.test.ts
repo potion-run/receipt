@@ -252,6 +252,36 @@ describe("ReceiptText", () => {
     expect(lines.at(-1)).toBe(Str.repeat("A", 24));
   });
 
+  it("renders external tender labels and references", () => {
+    const { receipt } = buildEcommerce();
+    const externalAmount = makeUsd(3000n);
+    const remaining = Effect.runSync(Money.subtract(receipt.totals.grandTotal, externalAmount));
+
+    const settlement = Effect.runSync(
+      Ecommerce.settle(receipt, [
+        Tender.External.make({
+          id: "external-qr",
+          method: "lanka-qr",
+          amount: externalAmount,
+          label: "Lanka QR",
+          reference: "QR-42",
+        }),
+        Tender.External.make({
+          id: "external-upi",
+          method: "upi",
+          amount: remaining,
+        }),
+      ]),
+    );
+
+    const lines = ReceiptText.render(receipt, { width: 42 }, settlement);
+    const rendered = Array.join(lines, "\n");
+
+    assertWidth(lines, 42);
+    expect(rendered).toContain("Lanka QR QR-42");
+    expect(rendered).toContain("upi");
+  });
+
   it("snapshots an e-commerce receipt", () => {
     const { receipt, settlement } = buildEcommerce();
 

@@ -16,6 +16,7 @@ import * as Pipeline from "../Pipeline.ts";
 import * as PriceList from "../PriceList.ts";
 import * as ReceiptText from "../ReceiptText.ts";
 import * as Rule from "../Rule.ts";
+import type { TaxResolver } from "../Service.ts";
 import * as ShiftReport from "../ShiftReport.ts";
 import * as Shipment from "../Shipment.ts";
 import * as Spec from "../Spec.ts";
@@ -27,6 +28,7 @@ export type RetailPosError = PricingError | InvalidAmountError | InvalidRatiosEr
 
 export interface RetailPosOptions {
   readonly taxTable: Tax.TaxTable;
+  readonly taxOptions?: Tax.TaxRuleOptions;
   readonly discounts?: ReadonlyArray<Spec.DiscountSpec>;
   readonly fees?: ReadonlyArray<Spec.FeeSpec>;
   readonly priceList?: PriceList.PriceList;
@@ -42,6 +44,12 @@ export interface RetailPosOptions {
   readonly rounding?: ReadonlyArray<CashRounding.TenderRounding>;
   readonly tender?: string | ReadonlyArray<Tender.Tender>;
   readonly tenders?: ReadonlyArray<Tender.Tender>;
+}
+
+type RetailPosCommonOptions = Omit<RetailPosOptions, "taxTable" | "taxOptions">;
+
+export interface RetailPosResolverOptions extends RetailPosCommonOptions {
+  readonly taxOptions?: Tax.TaxResolverRuleOptions;
 }
 
 export interface RetailPosCheckoutResult {
@@ -85,7 +93,7 @@ const traceableSpec = (spec: Spec.RuleSpec): Rule.PricingRule<never, RetailPosEr
 };
 
 const priceRules = (
-  options: RetailPosOptions,
+  options: RetailPosCommonOptions,
 ): ReadonlyArray<Rule.PricingRule<never, RetailPosError, never>> =>
   options.priceList === undefined
     ? []
@@ -101,7 +109,7 @@ const priceRules = (
         ),
       ];
 
-const freeShippingOptions = (options: RetailPosOptions): Shipment.FreeShippingOptions => {
+const freeShippingOptions = (options: RetailPosCommonOptions): Shipment.FreeShippingOptions => {
   const base = options.shippingOptions ?? {};
 
   if (options.freeShippingMode === undefined) {
@@ -112,7 +120,7 @@ const freeShippingOptions = (options: RetailPosOptions): Shipment.FreeShippingOp
 };
 
 const shippingRules = (
-  options: RetailPosOptions,
+  options: RetailPosCommonOptions,
 ): ReadonlyArray<Rule.PricingRule<never, RetailPosError, never>> => {
   const calculator = options.shippingCalculator ?? options.shipmentCalculator;
 
@@ -135,10 +143,10 @@ const shippingRules = (
   return Array.appendAll(shipmentRules, freeShippingRules);
 };
 
-const legacyTender = (options: RetailPosOptions): Option.Option<string> =>
+const legacyTender = (options: RetailPosCommonOptions): Option.Option<string> =>
   Predicate.isString(options.tender) ? Option.some(options.tender) : Option.none();
 
-const configuredTenders = (options: RetailPosOptions): ReadonlyArray<Tender.Tender> => {
+const configuredTenders = (options: RetailPosCommonOptions): ReadonlyArray<Tender.Tender> => {
   if (options.tenders !== undefined) {
     return options.tenders;
   }
@@ -193,26 +201,48 @@ const stateFromReceipt = (receipt: Model.ReceiptSnapshot): Model.PricingState =>
     taxAudit: receipt.taxAudit,
   });
 
-export const pipeline = (
-  options: RetailPosOptions,
-): Rule.PricingRule<never, RetailPosError, never> => {
+const hasTaxTable = (
+  options: RetailPosOptions | RetailPosResolverOptions,
+): options is RetailPosOptions => "taxTable" in options;
+
+const buildPipeline = (
+  options: RetailPosOptions | RetailPosResolverOptions,
+): Rule.PricingRule<never, RetailPosError, TaxResolver> => {
   const discounts = Array.map(options.discounts ?? [], traceableSpec);
   const fees = Array.map(options.fees ?? [], traceableSpec);
-  const tax = Tax.rule(options.taxTable);
 
-  const rules: ReadonlyArray<Rule.PricingRule<never, RetailPosError, never>> = Array.appendAll(
-    Array.appendAll(Array.appendAll(priceRules(options), discounts), shippingRules(options)),
-    Array.appendAll(fees, [tax]),
-  );
+  const tax = hasTaxTable(options)
+    ? Tax.rule(options.taxTable, options.taxOptions)
+    : Tax.fromResolverWith(options.taxOptions);
+
+  const rules: ReadonlyArray<Rule.PricingRule<never, RetailPosError, TaxResolver>> =
+    Array.appendAll(
+      Array.appendAll(Array.appendAll(priceRules(options), discounts), shippingRules(options)),
+      Array.appendAll(fees, [tax]),
+    );
 
   return Rule.sequence(rules);
 };
 
+export function pipeline(options: RetailPosOptions): Rule.PricingRule<never, RetailPosError, never>;
+export function pipeline(
+  options: RetailPosResolverOptions,
+): Rule.PricingRule<never, RetailPosError, TaxResolver>;
+export function pipeline(
+  options: RetailPosOptions | RetailPosResolverOptions,
+):
+  | Rule.PricingRule<never, RetailPosError, never>
+  | Rule.PricingRule<never, RetailPosError, TaxResolver> {
+  return buildPipeline(options);
+}
+
 export const rule = pipeline;
+
+export const pipelineWithResolver = pipeline;
 
 const applyRounding = (
   state: Model.PricingState,
-  options: RetailPosOptions,
+  options: RetailPosCommonOptions,
 ): Effect.Effect<Model.PricingState, PricingError> => {
   const tender = legacyTender(options);
 
@@ -223,23 +253,42 @@ const applyRounding = (
   return CashRounding.applyForTender(state, options.rounding, tender.value);
 };
 
-export const checkout = (
+const checkoutReceipt = (
   state: Model.PricingState,
-  options: RetailPosOptions,
-): Effect.Effect<Model.ReceiptSnapshot, RetailPosError> =>
+  options: RetailPosOptions | RetailPosResolverOptions,
+): Effect.Effect<Model.ReceiptSnapshot, RetailPosError, TaxResolver> =>
   Effect.gen(function* () {
-    const evaluated = yield* Pipeline.evaluate(pipeline(options), state);
+    const evaluated = yield* Pipeline.evaluate(buildPipeline(options), state);
     const rounded = yield* applyRounding(evaluated, options);
 
     return yield* snapshot(rounded, options.fx);
   });
 
-export const checkoutWithTrace = (
+export function checkout(
   state: Model.PricingState,
   options: RetailPosOptions,
-): Effect.Effect<Trace.TracedReceipt, RetailPosError> =>
+): Effect.Effect<Model.ReceiptSnapshot, RetailPosError>;
+export function checkout(
+  state: Model.PricingState,
+  options: RetailPosResolverOptions,
+): Effect.Effect<Model.ReceiptSnapshot, RetailPosError, TaxResolver>;
+export function checkout(
+  state: Model.PricingState,
+  options: RetailPosOptions | RetailPosResolverOptions,
+):
+  | Effect.Effect<Model.ReceiptSnapshot, RetailPosError>
+  | Effect.Effect<Model.ReceiptSnapshot, RetailPosError, TaxResolver> {
+  return checkoutReceipt(state, options);
+}
+
+export const checkoutWithResolver = checkout;
+
+const traceReceipt = (
+  state: Model.PricingState,
+  options: RetailPosOptions | RetailPosResolverOptions,
+): Effect.Effect<Trace.TracedReceipt, RetailPosError, TaxResolver> =>
   Effect.gen(function* () {
-    const traced = yield* Trace.evaluateWithTrace(pipeline(options), state, options.fx);
+    const traced = yield* Trace.evaluateWithTrace(buildPipeline(options), state, options.fx);
     const tender = legacyTender(options);
 
     if (options.rounding === undefined || Option.isNone(tender)) {
@@ -263,7 +312,26 @@ export const checkoutWithTrace = (
     });
   });
 
+export function checkoutWithTrace(
+  state: Model.PricingState,
+  options: RetailPosOptions,
+): Effect.Effect<Trace.TracedReceipt, RetailPosError>;
+export function checkoutWithTrace(
+  state: Model.PricingState,
+  options: RetailPosResolverOptions,
+): Effect.Effect<Trace.TracedReceipt, RetailPosError, TaxResolver>;
+export function checkoutWithTrace(
+  state: Model.PricingState,
+  options: RetailPosOptions | RetailPosResolverOptions,
+):
+  | Effect.Effect<Trace.TracedReceipt, RetailPosError>
+  | Effect.Effect<Trace.TracedReceipt, RetailPosError, TaxResolver> {
+  return traceReceipt(state, options);
+}
+
 export const checkoutTraced = checkoutWithTrace;
+
+export const checkoutWithTraceWithResolver = checkoutWithTrace;
 
 export const settle = (
   source: Model.PricingState | Model.ReceiptSnapshot,
@@ -272,12 +340,12 @@ export const settle = (
 ): Effect.Effect<Tender.Settlement, Tender.SettlementError> =>
   Tender.settle(source, tenders, options);
 
-export const checkoutWithSettlement = (
+const checkoutSettlement = (
   state: Model.PricingState,
-  options: RetailPosOptions,
-): Effect.Effect<RetailPosCheckoutResult, RetailPosError> =>
+  options: RetailPosOptions | RetailPosResolverOptions,
+): Effect.Effect<RetailPosCheckoutResult, RetailPosError, TaxResolver> =>
   Effect.gen(function* () {
-    const traced = yield* checkoutWithTrace(state, options);
+    const traced = yield* traceReceipt(state, options);
     const legacy = legacyTender(options);
 
     const settlementOptions =
@@ -299,7 +367,26 @@ export const checkoutWithSettlement = (
     };
   });
 
+export function checkoutWithSettlement(
+  state: Model.PricingState,
+  options: RetailPosOptions,
+): Effect.Effect<RetailPosCheckoutResult, RetailPosError>;
+export function checkoutWithSettlement(
+  state: Model.PricingState,
+  options: RetailPosResolverOptions,
+): Effect.Effect<RetailPosCheckoutResult, RetailPosError, TaxResolver>;
+export function checkoutWithSettlement(
+  state: Model.PricingState,
+  options: RetailPosOptions | RetailPosResolverOptions,
+):
+  | Effect.Effect<RetailPosCheckoutResult, RetailPosError>
+  | Effect.Effect<RetailPosCheckoutResult, RetailPosError, TaxResolver> {
+  return checkoutSettlement(state, options);
+}
+
 export const checkoutWithTenders = checkoutWithSettlement;
+
+export const checkoutWithSettlementWithResolver = checkoutWithSettlement;
 
 export type ReceiptRenderOptions = ReceiptText.RenderOptions;
 

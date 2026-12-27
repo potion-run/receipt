@@ -1,10 +1,9 @@
 import * as Array from "effect/Array";
-import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
 import type * as Model from "./Model.ts";
 import * as Format from "./money/Format.ts";
 import * as Money from "./money/Money.ts";
-import type * as Tender from "./Tender.ts";
+import * as Tender from "./Tender.ts";
 
 export interface RenderOptions {
   readonly width?: number;
@@ -226,26 +225,6 @@ const lineItemRows = (
 const taxLabel = (taxLine: Model.TaxLine): string =>
   taxLine.included ? `${taxLine.name} (included)` : taxLine.name;
 
-const tenderLabel = (tender: Tender.Tender): string => {
-  if (Predicate.isTagged(tender, "Cash")) {
-    return "Cash";
-  }
-
-  if (Predicate.isTagged(tender, "Card")) {
-    return tender.reference === undefined ? "Card" : `Card ${tender.reference}`;
-  }
-
-  if (Predicate.isTagged(tender, "GiftCard")) {
-    return tender.code === undefined ? "Gift card" : `Gift card ${tender.code}`;
-  }
-
-  if (Predicate.isTagged(tender, "StoreCredit")) {
-    return tender.accountId === undefined ? "Store credit" : `Store credit ${tender.accountId}`;
-  }
-
-  return tender.memberId === undefined ? "Loyalty points" : `Loyalty points ${tender.memberId}`;
-};
-
 const summaryRows = (
   receipt: Model.ReceiptSnapshot,
   width: number,
@@ -288,7 +267,7 @@ const settlementRows = (
   locale: string,
 ): ReadonlyArray<string> => {
   const tenderRows = Array.flatMap(settlement.tenders, (tender) =>
-    layoutRow(tenderLabel(tender), formatMoney(tender.amount, locale), width),
+    layoutRow(Tender.label(tender), formatMoney(tender.amount, locale), width),
   );
 
   const rows: Array<ReadonlyArray<string>> = [

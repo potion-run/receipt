@@ -4,11 +4,18 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
 import { describe, expect, it } from "vitest";
 import * as Model from "../../src/Model.ts";
 import { USD } from "../../src/money/currencies/USD.ts";
+import * as Format from "../../src/money/Format.ts";
 import * as Money from "../../src/money/Money.ts";
 import * as Doc from "../../src/printer/Doc.ts";
+import * as EscPos from "../../src/printer/EscPos.ts";
+import * as StarPrnt from "../../src/printer/StarPrnt.ts";
+import * as Svg from "../../src/printer/Svg.ts";
+import * as Text from "../../src/printer/Text.ts";
+import * as Refund from "../../src/Refund.ts";
 import * as ShiftReport from "../../src/ShiftReport.ts";
 import * as Tender from "../../src/Tender.ts";
 
@@ -126,6 +133,31 @@ const makeSettlement = (): Tender.Settlement =>
     tenders: [
       Tender.Card.make({ id: "card-1", amount: makeUsd(3000n), reference: "AUTH-42" }),
       Tender.Cash.make({ id: "cash-1", amount: makeUsd(5864n) }),
+    ],
+    totals: makeTotals(),
+    amountPaid: makeUsd(8864n),
+    balanceDue: makeUsd(0n),
+    changeDue: makeUsd(0n),
+    cashRoundingDelta: makeUsd(0n),
+    rounding: [],
+  });
+
+const makeExternalSettlement = (): Tender.Settlement =>
+  Tender.Settlement.make({
+    currency: USD,
+    tenders: [
+      Tender.External.make({
+        id: "external-qr",
+        method: "lanka-qr",
+        amount: makeUsd(3000n),
+        label: "Lanka QR",
+        reference: "QR-42",
+      }),
+      Tender.External.make({
+        id: "external-upi",
+        method: "upi",
+        amount: makeUsd(5864n),
+      }),
     ],
     totals: makeTotals(),
     amountPaid: makeUsd(8864n),
@@ -536,6 +568,128 @@ describe("Doc mappers", () => {
     expect(values).toContain("Opening float");
     expect(values).toContain("Expected cash drawer");
     expect(values).toContain("Over/short");
+    expect(values).not.toContain("Non-cash refunded");
     expect(tags).toContain("Cut");
+  });
+
+  it("renders external tender labels and references", () => {
+    const document = Doc.fromReceipt(makeReceipt(), makeExternalSettlement());
+    const decoded = roundTrip(document);
+    const values = textValues(decoded);
+
+    expect(values).toContain("Lanka QR QR-42");
+    expect(values).toContain("upi");
+  });
+
+  it("labels external tender kinds and non-cash refunds in shift reports", () => {
+    const summary = Effect.runSync(
+      ShiftReport.summarize(
+        ShiftReport.ShiftInput.make({
+          currency: USD,
+          receipts: [makeReceipt()],
+          settlements: [makeExternalSettlement()],
+          refunds: [
+            Refund.Refund.make({
+              id: "refund-card",
+              lines: [],
+              amount: makeUsd(3000n),
+              payoutKind: "card",
+            }),
+          ],
+          drawerEvents: [],
+          countedCash: makeUsd(0n),
+        }),
+      ),
+    );
+
+    const document = Doc.fromShiftReport(summary, { locale: "en-US" });
+    const decoded = roundTrip(document);
+    const values = textValues(decoded);
+
+    expect(values).toContain("lanka-qr");
+    expect(values).toContain("upi");
+    expect(values).toContain("Non-cash refunded");
+    expect(values).toContain("$30.00");
+  });
+
+  it("renders a refund slip and encodes cleanly across previews and encoders", () => {
+    const refund = Effect.runSync(
+      Refund.byQuantities(
+        makeReceipt(),
+        [
+          { lineId: "line-burger", quantity: makeQuantity(1n) },
+          { lineId: "line-wine", quantity: makeQuantity(1n) },
+        ],
+        { id: "refund-1", payoutKind: "lanka-qr" },
+      ),
+    );
+
+    const document = Doc.fromRefund(refund, makeReceipt(), {
+      title: "CREDIT NOTE",
+      locale: "en-US",
+      headerLines: ["Bistro"],
+      footerLines: ["Keep this slip"],
+      originalReceiptNumber: "R-1001",
+      reason: "Customer return",
+      cutMode: "partial",
+      openCashDrawer: true,
+    });
+
+    const decoded = roundTrip(document);
+    const values = textValues(decoded);
+    const tags = tagsOf(decoded);
+
+    expect(values).toContain("Bistro");
+    expect(values).toContain("CREDIT NOTE");
+    expect(values).toContain("Original receipt");
+    expect(values).toContain("R-1001");
+    expect(values).toContain("Reason");
+    expect(values).toContain("Customer return");
+    expect(values).toContain("Cheeseburger");
+    expect(values).toContain("House red wine");
+    expect(Array.some(values, (value) => Str.includes(value, "1 each"))).toBe(true);
+    expect(values).toContain("Discounts");
+    expect(values).toContain("Tax");
+    expect(values).toContain("Total");
+    expect(values).toContain(Format.format(refund.amount, "en-US"));
+    expect(values).toContain("Payout");
+    expect(values).toContain("lanka-qr");
+    expect(values).toContain("Keep this slip");
+    expect(tags).toContain("Cut");
+    expect(tags).toContain("CashDrawerPulse");
+
+    const escpos = Effect.runSync(EscPos.encode(decoded));
+    const starprnt = Effect.runSync(StarPrnt.encode(decoded));
+    expect(escpos.length).toBeGreaterThan(0);
+    expect(starprnt.length).toBeGreaterThan(0);
+
+    const text = Text.render(decoded);
+    expect(text).toContain("CREDIT NOTE");
+    expect(text).toContain("Cheeseburger");
+    expect(text).toContain("Total");
+
+    const svg = Svg.render(decoded);
+    expect(Str.startsWith(svg, "<svg ")).toBe(true);
+    expect(Str.endsWith(svg, "</svg>")).toBe(true);
+    expect(svg).toContain("CREDIT NOTE");
+    expect(svg).toContain("Cheeseburger");
+  });
+
+  it("defaults refund title and omits optional sections", () => {
+    const refund = Effect.runSync(
+      Refund.line(makeReceipt(), "line-cheesecake", { id: "refund-2" }),
+    );
+
+    const decoded = roundTrip(Doc.fromRefund(refund));
+    const values = textValues(decoded);
+    const tags = tagsOf(decoded);
+
+    expect(values).toContain("REFUND");
+    expect(values).toContain("line-cheesecake");
+    expect(values).not.toContain("Payout");
+    expect(values).not.toContain("Original receipt");
+    expect(values).not.toContain("Reason");
+    expect(tags).not.toContain("Cut");
+    expect(tags).not.toContain("CashDrawerPulse");
   });
 });

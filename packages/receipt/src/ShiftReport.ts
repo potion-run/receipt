@@ -70,7 +70,7 @@ export class TenderTotal extends Schema.Class<
     readonly brand: unique symbol;
   }
 >("TenderTotal")({
-  kind: TenderKind,
+  kind: Schema.String,
   amount: Money.Schema,
 }) {}
 
@@ -104,6 +104,7 @@ export class ShiftSummary extends Schema.Class<ShiftSummary, { readonly brand: u
   cashReceived: Money.Schema,
   cashChange: Money.Schema,
   cashRefunded: Money.Schema,
+  nonCashRefunded: Money.Schema,
   payIns: Money.Schema,
   payOuts: Money.Schema,
   cashDrops: Money.Schema,
@@ -183,33 +184,27 @@ const rateIdOf = (taxLine: Model.TaxLine): string => {
   return Option.isSome(separator) ? Str.slice(separator.value + 1)(taxLine.id) : taxLine.id;
 };
 
-const tenderKind = (tender: Tender.Tender): TenderKind => {
-  if (Predicate.isTagged(tender, "Cash")) {
-    return "cash";
-  }
-
-  if (Predicate.isTagged(tender, "Card")) {
-    return "card";
-  }
-
-  if (Predicate.isTagged(tender, "GiftCard")) {
-    return "gift-card";
-  }
-
-  if (Predicate.isTagged(tender, "StoreCredit")) {
-    return "store-credit";
-  }
-
-  return "loyalty-points";
-};
-
-const tenderKinds: ReadonlyArray<TenderKind> = [
+const builtInTenderKinds: ReadonlyArray<string> = [
   "cash",
   "card",
   "gift-card",
   "store-credit",
   "loyalty-points",
 ];
+
+const tenderKindsOf = (tenders: ReadonlyArray<Tender.Tender>): ReadonlyArray<string> => {
+  const tenderKinds = Array.dedupe(Array.map(tenders, (tender) => Tender.kind(tender)));
+
+  const externalKinds = Array.sort(
+    Array.filter(tenderKinds, (kind) => !Array.contains(builtInTenderKinds, kind)),
+    Order.String,
+  );
+
+  return [...builtInTenderKinds, ...externalKinds];
+};
+
+const isCashRefund = (refund: Refund.Refund): boolean =>
+  refund.payoutKind === undefined || refund.payoutKind === "cash";
 
 const taxTotalsOf = (
   currency: Currency.Currency<string>,
@@ -257,10 +252,10 @@ const tenderTotalsOf = (
   tenders: ReadonlyArray<Tender.Tender>,
 ): Effect.Effect<ReadonlyArray<TenderTotal>, PricingError> =>
   Effect.forEach(
-    tenderKinds,
+    tenderKindsOf(tenders),
     (kind) =>
       Effect.gen(function* () {
-        const matching = Array.filter(tenders, (tender) => tenderKind(tender) === kind);
+        const matching = Array.filter(tenders, (tender) => Tender.kind(tender) === kind);
 
         const amount = yield* sumMoney(
           currency,
@@ -329,13 +324,22 @@ export const summarize = (input: ShiftInput): Effect.Effect<ShiftSummary, Pricin
     const cashReceived = yield* sumMoney(
       currency,
       Array.map(
-        Array.filter(tenders, (tender) => Predicate.isTagged(tender, "Cash")),
+        Array.filter(tenders, (tender) => Tender.isCash(tender)),
         (tender) => tender.amount,
       ),
     );
 
     const cashChange = settlementChangeDue;
-    const cashRefunded = refundTotal;
+
+    const cashRefunded = yield* sumMoney(
+      currency,
+      Array.map(
+        Array.filter(refunds, (refund) => isCashRefund(refund)),
+        (refund) => refund.amount,
+      ),
+    );
+
+    const nonCashRefunded = yield* Money.subtract(refundTotal, cashRefunded);
 
     const openingFloat = yield* eventTotal(currency, drawerEvents, "OpeningFloat");
     const payIns = yield* eventTotal(currency, drawerEvents, "PayIn");
@@ -370,6 +374,7 @@ export const summarize = (input: ShiftInput): Effect.Effect<ShiftSummary, Pricin
       cashReceived,
       cashChange,
       cashRefunded,
+      nonCashRefunded,
       payIns,
       payOuts,
       cashDrops,

@@ -547,6 +547,174 @@ describe("RetailPos preset", () => {
     expect(Array.some(traced.trace, (entry) => entry.ruleId === "price-list")).toBe(true);
     expect(Array.some(traced.trace, (entry) => entry.ruleId === "shipping")).toBe(true);
   });
+
+  it("applies taxOptions to static checkout and matches Tax.layerFromTable", () => {
+    const state = makeState(USD, [
+      makeLine("line-1", "Mug", Count.each(1), makeMoney(USD, 10000n), "standard"),
+    ]);
+
+    const table = Tax.table(
+      [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)])],
+      "standard",
+    );
+
+    const fees = [
+      Spec.FeeFixedSpec.make({
+        id: "fee-1",
+        name: "Gift wrap",
+        amount: "5.00",
+        isTaxable: true,
+        isDiscountable: false,
+      }),
+    ];
+
+    const staticReceipt = Effect.runSync(
+      RetailPos.checkout(state, {
+        taxTable: table,
+        taxOptions: { shelfPriceLocked: true },
+        fees,
+      }),
+    );
+
+    const resolverReceipt = Effect.runSync(
+      RetailPos.checkoutWithResolver(state, {
+        taxOptions: { shelfPriceLocked: true },
+        fees,
+      }).pipe(Effect.provide(Tax.layerFromTable(table))),
+    );
+
+    const summary = (receipt: Model.ReceiptSnapshot): ReadonlyArray<string> =>
+      Array.map(
+        receipt.taxLines,
+        (line) => `${line.id}:${line.base.amount}:${line.amount.amount}:${line.included}`,
+      );
+
+    expect(staticReceipt.taxLines.length).toBe(2);
+    expect(Array.every(staticReceipt.taxLines, (line) => line.included)).toBe(true);
+    expect(summary(resolverReceipt)).toEqual(summary(staticReceipt));
+    expect(resolverReceipt.totals.tax.amount).toBe(staticReceipt.totals.tax.amount);
+    expect(resolverReceipt.totals.grandTotal.amount).toBe(staticReceipt.totals.grandTotal.amount);
+  });
+
+  it("uses a custom TaxResolver for lines and fees across resolver checkout variants", () => {
+    const state = makeState(USD, [
+      Model.LineItem.make({
+        id: "line-1",
+        sku: "BOOK",
+        name: "Book",
+        quantity: Count.each(1),
+        unitPrice: makeMoney(USD, 20000n),
+        modifiers: [],
+        taxCategory: "books",
+      }),
+      Model.LineItem.make({
+        id: "line-2",
+        sku: "GADGET",
+        name: "Gadget",
+        quantity: Count.each(1),
+        unitPrice: makeMoney(USD, 10000n),
+        modifiers: [],
+        taxCategory: "standard",
+      }),
+    ]);
+
+    const fees = [
+      Spec.FeeFixedSpec.make({
+        id: "fee-1",
+        name: "Gift wrap",
+        amount: "5.00",
+        isTaxable: true,
+        isDiscountable: false,
+      }),
+    ];
+
+    const layer = Tax.layerFromFn((category, context) => {
+      if (
+        context?.line?.sku === "BOOK" ||
+        (Option.isSome(category) && category.value === "books")
+      ) {
+        return Effect.succeed([]);
+      }
+
+      if (context?.region !== undefined && context.region === context.jurisdiction) {
+        return Effect.succeed([
+          Tax.exclusiveRate("cgst", "CGST", 0.09),
+          Tax.exclusiveRate("sgst", "SGST", 0.09),
+        ]);
+      }
+
+      return Effect.succeed([Tax.exclusiveRate("igst", "IGST", 0.18)]);
+    });
+
+    const intrastateOptions: RetailPos.RetailPosResolverOptions = {
+      taxOptions: { context: { jurisdiction: "IN-KA", region: "IN-KA" } },
+      fees,
+      tenders: [Tender.Card.make({ id: "card-1", amount: makeMoney(USD, 200000n) })],
+    };
+
+    const interstateOptions: RetailPos.RetailPosResolverOptions = {
+      ...intrastateOptions,
+      taxOptions: { context: { jurisdiction: "IN-KA", region: "IN-MH" } },
+    };
+
+    const summary = (receipt: Model.ReceiptSnapshot): ReadonlyArray<string> =>
+      Array.map(
+        receipt.taxLines,
+        (line) => `${line.id}:${line.base.amount}:${line.amount.amount}:${line.included}`,
+      );
+
+    const expectedIntrastate: ReadonlyArray<string> = [
+      "line-2:cgst:10000:900:false",
+      "line-2:sgst:10000:900:false",
+      "fee-1:cgst:500:45:false",
+      "fee-1:sgst:500:45:false",
+    ];
+
+    const expectedInterstate: ReadonlyArray<string> = [
+      "line-2:igst:10000:1800:false",
+      "fee-1:igst:500:90:false",
+    ];
+
+    const checkoutReceipt = Effect.runSync(
+      Effect.provide(RetailPos.checkout(state, intrastateOptions), layer),
+    );
+
+    const aliasReceipt = Effect.runSync(
+      Effect.provide(RetailPos.checkoutWithResolver(state, intrastateOptions), layer),
+    );
+
+    const traced = Effect.runSync(
+      Effect.provide(RetailPos.checkoutWithTrace(state, intrastateOptions), layer),
+    );
+
+    const tracedAlias = Effect.runSync(
+      Effect.provide(RetailPos.checkoutWithTraceWithResolver(state, intrastateOptions), layer),
+    );
+
+    const settled = Effect.runSync(
+      Effect.provide(RetailPos.checkoutWithSettlement(state, intrastateOptions), layer),
+    );
+
+    const settledAlias = Effect.runSync(
+      Effect.provide(RetailPos.checkoutWithSettlementWithResolver(state, intrastateOptions), layer),
+    );
+
+    const interstate = Effect.runSync(
+      Effect.provide(RetailPos.checkoutWithResolver(state, interstateOptions), layer),
+    );
+
+    expect(summary(checkoutReceipt)).toEqual(expectedIntrastate);
+    expect(checkoutReceipt.totals.tax.amount).toBe(1890n);
+    expect(checkoutReceipt.totals.grandTotal.amount).toBe(32390n);
+    expect(summary(aliasReceipt)).toEqual(expectedIntrastate);
+    expect(summary(traced.receipt)).toEqual(expectedIntrastate);
+    expect(summary(tracedAlias.receipt)).toEqual(expectedIntrastate);
+    expect(summary(settled.receipt)).toEqual(expectedIntrastate);
+    expect(settled.settlement.isSettled).toBe(true);
+    expect(summary(settledAlias.receipt)).toEqual(expectedIntrastate);
+    expect(summary(interstate)).toEqual(expectedInterstate);
+    expect(interstate.totals.tax.amount).toBe(1890n);
+  });
 });
 
 describe("RestaurantPos preset", () => {

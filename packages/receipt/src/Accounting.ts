@@ -1,8 +1,9 @@
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Rational from "effect/Rational";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import type { PricingError } from "./Error.ts";
@@ -30,6 +31,8 @@ export interface AccountMap {
   readonly storeCreditLiability?: string;
   readonly loyaltyLiability?: string;
   readonly accountsReceivable?: string;
+  readonly externalReceivable?: string;
+  readonly externalAccounts?: Readonly<Record<string, string>>;
 }
 
 export const defaultAccounts: AccountMap = {
@@ -132,24 +135,53 @@ const sumMoney = (
     );
   });
 
-const tenderAccount = (tender: Tender.Tender, accounts: AccountMap): string => {
-  if (Predicate.isTagged(tender, "Cash")) {
-    return accounts.cash;
+const externalAccount = (method: string, accounts: AccountMap): string => {
+  const configured =
+    accounts.externalAccounts === undefined
+      ? Option.none<string>()
+      : Record.get(accounts.externalAccounts, method);
+
+  return Option.getOrElse(configured, () => accounts.externalReceivable ?? accounts.cardReceivable);
+};
+
+const tenderAccount = (tender: Tender.Tender, accounts: AccountMap): string =>
+  Match.value(tender).pipe(
+    Match.tagsExhaustive({
+      Cash: () => accounts.cash,
+      Card: () => accounts.cardReceivable,
+      GiftCard: () => accounts.giftCardLiability,
+      StoreCredit: () => accounts.storeCreditLiability ?? accounts.giftCardLiability,
+      LoyaltyPoints: () => accounts.loyaltyLiability ?? accounts.giftCardLiability,
+      External: (external) => externalAccount(external.method, accounts),
+    }),
+  );
+
+const payoutAccount = (payoutKind: string, accounts: AccountMap): string =>
+  Match.value(payoutKind).pipe(
+    Match.when("cash", () => accounts.cash),
+    Match.when("card", () => accounts.cardReceivable),
+    Match.when("gift-card", () => accounts.giftCardLiability),
+    Match.when("store-credit", () => accounts.storeCreditLiability ?? accounts.giftCardLiability),
+    Match.when("loyalty-points", () => accounts.loyaltyLiability ?? accounts.giftCardLiability),
+    Match.orElse((kind) => externalAccount(kind, accounts)),
+  );
+
+const refundPayoutAccount = (
+  refund: Refund.Refund,
+  options: AccountingOptions,
+  accounts: AccountMap,
+): string => {
+  if (options.refundAccount !== undefined) {
+    return options.refundAccount;
   }
 
-  if (Predicate.isTagged(tender, "Card")) {
-    return accounts.cardReceivable;
+  if (options.refundTender !== undefined) {
+    return tenderAccount(options.refundTender, accounts);
   }
 
-  if (Predicate.isTagged(tender, "GiftCard")) {
-    return accounts.giftCardLiability;
-  }
-
-  if (Predicate.isTagged(tender, "StoreCredit")) {
-    return accounts.storeCreditLiability ?? accounts.giftCardLiability;
-  }
-
-  return accounts.loyaltyLiability ?? accounts.giftCardLiability;
+  return refund.payoutKind === undefined
+    ? accounts.cash
+    : payoutAccount(refund.payoutKind, accounts);
 };
 
 const buildEntries = (
@@ -354,11 +386,7 @@ const refundDrafts = (
     const grossRevenue = yield* Money.subtract(gross, includedReversal);
     const refundsAmount = yield* Money.add(grossRevenue, residual);
 
-    const refundTenderAccount =
-      options.refundAccount ??
-      (options.refundTender === undefined
-        ? accounts.cash
-        : tenderAccount(options.refundTender, accounts));
+    const refundTenderAccount = refundPayoutAccount(refund, options, accounts);
 
     const reference = `refund:${refund.id}`;
     const prefix = `refund.${index}.${refund.id}`;

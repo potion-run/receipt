@@ -2,6 +2,7 @@ import * as Array from "effect/Array";
 import * as BigDecimal from "effect/BigDecimal";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Rational from "effect/Rational";
@@ -20,7 +21,7 @@ import type {
 } from "./money/Error.ts";
 import * as Money from "./money/Money.ts";
 import type { PricingRule } from "./Rule.ts";
-import { AllocationRemainderPolicy, TaxRate, TaxResolver } from "./Service.ts";
+import { AllocationRemainderPolicy, TaxRate, TaxResolver, type TaxContext } from "./Service.ts";
 
 export { TaxRate };
 
@@ -83,6 +84,10 @@ export interface TaxRuleOptions {
   readonly shelfPriceLock?: boolean;
   readonly mode?: "standard" | "shelf-price-locked";
   readonly asOf?: DateTime.Utc;
+}
+
+export interface TaxResolverRuleOptions extends TaxRuleOptions {
+  readonly context?: Omit<TaxContext, "line">;
 }
 
 export type TaxRuleConfig = TaxRuleOptions | Model.TaxExemption;
@@ -876,20 +881,69 @@ export const flatRule =
       options,
     );
 
-export const fromResolver: PricingRule<never, TaxError, TaxResolver> = (state) =>
-  Effect.gen(function* () {
-    const resolver = yield* TaxResolver;
+const resolverBaseContext = (options?: TaxResolverRuleOptions): TaxContext => {
+  const configured = options?.context;
+  const asOf = configured?.asOf ?? options?.asOf;
 
-    const ratesByLine = yield* Effect.forEach(
-      state.lines,
-      (line) =>
-        isTaxExemptLine(line)
-          ? Effect.succeed<ReadonlyArray<TaxRate>>([])
-          : resolver.resolve(Option.fromUndefinedOr(line.taxCategory)),
-      { concurrency: 1 },
-    );
+  const jurisdiction =
+    configured?.jurisdiction === undefined ? {} : { jurisdiction: configured.jurisdiction };
 
-    const feeRates = yield* resolver.resolve(Option.none());
+  const region = configured?.region === undefined ? {} : { region: configured.region };
 
-    return yield* applyTaxRates(state, ratesByLine, feeRates);
+  const customerTaxId =
+    configured?.customerTaxId === undefined ? {} : { customerTaxId: configured.customerTaxId };
+
+  const metadata = configured?.metadata === undefined ? {} : { metadata: configured.metadata };
+
+  const asOfProps = asOf === undefined ? {} : { asOf };
+
+  return { ...jurisdiction, ...region, ...customerTaxId, ...metadata, ...asOfProps };
+};
+
+const resolverLineContext = (base: TaxContext, line: Model.LineItem): TaxContext => {
+  const lineBase = { id: line.id, name: line.name };
+  const withSku = line.sku === undefined ? lineBase : { ...lineBase, sku: line.sku };
+
+  const withCategory =
+    line.taxCategory === undefined ? withSku : { ...withSku, taxCategory: line.taxCategory };
+
+  return { ...base, line: withCategory };
+};
+
+export const layerFromTable = (taxTable: TaxTable): Layer.Layer<TaxResolver> =>
+  Layer.succeed(TaxResolver, {
+    resolve: (category) => Effect.succeed(ratesFor(taxTable, category)),
   });
+
+export const layerFromFn = (
+  resolve: (
+    category: Option.Option<string>,
+    context?: TaxContext,
+  ) => Effect.Effect<ReadonlyArray<TaxRate>>,
+): Layer.Layer<TaxResolver> => Layer.succeed(TaxResolver, { resolve });
+
+export const fromResolverWith =
+  (options?: TaxResolverRuleOptions): PricingRule<never, TaxError, TaxResolver> =>
+  (state) =>
+    Effect.gen(function* () {
+      const resolver = yield* TaxResolver;
+      const baseContext = resolverBaseContext(options);
+
+      const ratesByLine = yield* Effect.forEach(
+        state.lines,
+        (line) =>
+          isTaxExemptLine(line)
+            ? Effect.succeed<ReadonlyArray<TaxRate>>([])
+            : resolver.resolve(
+                Option.fromUndefinedOr(line.taxCategory),
+                resolverLineContext(baseContext, line),
+              ),
+        { concurrency: 1 },
+      );
+
+      const feeRates = yield* resolver.resolve(Option.none(), baseContext);
+
+      return yield* applyTaxRates(state, ratesByLine, feeRates, options);
+    });
+
+export const fromResolver: PricingRule<never, TaxError, TaxResolver> = fromResolverWith();

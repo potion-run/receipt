@@ -1,14 +1,14 @@
 import * as Array from "effect/Array";
 import { dual } from "effect/Function";
 import * as Option from "effect/Option";
-import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
 import type * as Model from "../Model.ts";
 import * as Format from "../money/Format.ts";
 import * as Money from "../money/Money.ts";
+import type * as Refund from "../Refund.ts";
 import type * as ShiftReport from "../ShiftReport.ts";
-import type * as Tender from "../Tender.ts";
+import * as Tender from "../Tender.ts";
 
 export type Alignment = "left" | "center" | "right";
 
@@ -277,6 +277,17 @@ export interface ShiftReportDocOptions {
   readonly cutMode?: CutMode;
 }
 
+export interface RefundDocOptions {
+  readonly title?: string;
+  readonly locale?: string;
+  readonly headerLines?: ReadonlyArray<string>;
+  readonly footerLines?: ReadonlyArray<string>;
+  readonly originalReceiptNumber?: string;
+  readonly reason?: string;
+  readonly cutMode?: CutMode;
+  readonly openCashDrawer?: boolean;
+}
+
 const defaultLocale = "en-US";
 
 const formatMoney = (money: Money.Money<string>, locale: string): string =>
@@ -319,26 +330,6 @@ const formatQuantity = (quantity: Model.LineItem["quantity"]): string => {
 
 const taxLabel = (taxLine: Model.TaxLine): string =>
   taxLine.included ? `${taxLine.name} (included)` : taxLine.name;
-
-const tenderLabel = (tender: Tender.Tender): string => {
-  if (Predicate.isTagged(tender, "Cash")) {
-    return "Cash";
-  }
-
-  if (Predicate.isTagged(tender, "Card")) {
-    return tender.reference === undefined ? "Card" : `Card ${tender.reference}`;
-  }
-
-  if (Predicate.isTagged(tender, "GiftCard")) {
-    return tender.code === undefined ? "Gift card" : `Gift card ${tender.code}`;
-  }
-
-  if (Predicate.isTagged(tender, "StoreCredit")) {
-    return tender.accountId === undefined ? "Store credit" : `Store credit ${tender.accountId}`;
-  }
-
-  return tender.memberId === undefined ? "Loyalty points" : `Loyalty points ${tender.memberId}`;
-};
 
 const lineItemDocs = (item: Model.LineItem, locale: string): ReadonlyArray<Doc> => {
   const quantityText = `${formatQuantity(item.quantity)} ${item.quantity.unit.symbol}`;
@@ -386,7 +377,7 @@ const totalsDocs = (totals: Model.Totals, locale: string): ReadonlyArray<Doc> =>
 
 const settlementDocs = (settlement: Tender.Settlement, locale: string): ReadonlyArray<Doc> => {
   const docs: Array<Doc> = Array.map(settlement.tenders, (tender) =>
-    keyValue(tenderLabel(tender), formatMoney(tender.amount, locale)),
+    keyValue(Tender.label(tender), formatMoney(tender.amount, locale)),
   );
 
   docs.push(
@@ -596,7 +587,119 @@ const tenderKindLabel = (kind: ShiftReport.TenderTotal["kind"]): string => {
     return "Store credit";
   }
 
-  return "Loyalty points";
+  if (kind === "loyalty-points") {
+    return "Loyalty points";
+  }
+
+  return kind;
+};
+
+const refundLineName = (
+  refundLine: Refund.RefundLine,
+  originalReceipt?: Model.ReceiptSnapshot,
+): string => {
+  if (originalReceipt === undefined) {
+    return refundLine.lineId;
+  }
+
+  const originalLine = Array.findFirst(
+    originalReceipt.lines,
+    (item) => item.id === refundLine.lineId,
+  );
+
+  return Option.isSome(originalLine) ? originalLine.value.name : refundLine.lineId;
+};
+
+const refundLineDocs = (
+  refundLine: Refund.RefundLine,
+  locale: string,
+  originalReceipt?: Model.ReceiptSnapshot,
+): ReadonlyArray<Doc> => {
+  const name = refundLineName(refundLine, originalReceipt);
+  const amount = formatMoney(refundLine.amount, locale);
+
+  const quantityText =
+    refundLine.quantity === undefined
+      ? undefined
+      : `${formatQuantity(refundLine.quantity)} ${refundLine.quantity.unit.symbol}`;
+
+  const right = quantityText === undefined ? amount : `${quantityText}  ${amount}`;
+
+  return [
+    keyValue(name, right),
+    keyValue("Discounts", formatDiscount(refundLine.discounts, locale)),
+    keyValue("Tax", formatMoney(refundLine.tax, locale)),
+  ];
+};
+
+const refundHeaderDocs = (options?: RefundDocOptions): ReadonlyArray<Doc> => {
+  const title = options?.title ?? "REFUND";
+  const headerDocs = Array.map(options?.headerLines ?? [], (headerLine) => line(headerLine));
+
+  return [...headerDocs, center(bold(line(title))), rule("=")];
+};
+
+const refundReferenceDocs = (options?: RefundDocOptions): ReadonlyArray<Doc> => {
+  const docs: Array<Doc> = [];
+
+  if (options?.originalReceiptNumber !== undefined) {
+    docs.push(keyValue("Original receipt", options.originalReceiptNumber));
+  }
+
+  if (options?.reason !== undefined) {
+    docs.push(keyValue("Reason", options.reason));
+  }
+
+  return docs;
+};
+
+const refundFooterDocs = (
+  refund: Refund.Refund,
+  options?: RefundDocOptions,
+): ReadonlyArray<Doc> => {
+  const footerDocs = Array.map(options?.footerLines ?? [], (footerLine) => line(footerLine));
+  const docs: Array<Doc> = [];
+
+  if (refund.payoutKind !== undefined) {
+    docs.push(keyValue("Payout", refund.payoutKind));
+  }
+
+  if (footerDocs.length > 0) {
+    docs.push(rule("="), ...footerDocs);
+  }
+
+  if (options?.openCashDrawer === true) {
+    docs.push(openDrawer(0));
+  }
+
+  if (options?.cutMode !== undefined) {
+    docs.push(cut(options.cutMode));
+  }
+
+  return docs;
+};
+
+export const fromRefund = (
+  refund: Refund.Refund,
+  originalReceipt?: Model.ReceiptSnapshot,
+  options?: RefundDocOptions,
+): Doc => {
+  const locale = options?.locale ?? defaultLocale;
+
+  const lineDocs = Array.flatMap(refund.lines, (refundLine) =>
+    refundLineDocs(refundLine, locale, originalReceipt),
+  );
+
+  const docs: Array<Doc> = [
+    ...refundHeaderDocs(options),
+    ...refundReferenceDocs(options),
+    ...lineDocs,
+    rule("-"),
+    keyValue("Total", formatMoney(refund.amount, locale)),
+    ...refundFooterDocs(refund, options),
+  ];
+
+  return vsep(docs);
 };
 
 const formatRate = (rate: number): string => {
@@ -639,6 +742,10 @@ export const fromShiftReport = (
     keyValue("Refund count", summary.refundCount.toString()),
     keyValue("Refund total", formatMoney(summary.refundTotal, locale)),
   );
+
+  if (!Money.isZero(summary.nonCashRefunded)) {
+    docs.push(keyValue("Non-cash refunded", formatMoney(summary.nonCashRefunded, locale)));
+  }
 
   if (summary.taxTotals.length > 0) {
     docs.push(rule("-"), line("Tax totals"));

@@ -1,8 +1,10 @@
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Str from "effect/String";
 import * as CashRounding from "./CashRounding.ts";
 import { InvalidPricingStateError, type PricingError } from "./Error.ts";
 import * as Fx from "./Fx.ts";
@@ -53,9 +55,69 @@ export class LoyaltyPoints extends Schema.TaggedClass<
   memberId: Schema.optionalKey(Schema.String),
 }) {}
 
-export const Tender = Schema.Union([Cash, Card, GiftCard, StoreCredit, LoyaltyPoints]);
+export const ExternalTenderCategory = Schema.Literals([
+  "card",
+  "qr",
+  "wallet",
+  "bank-transfer",
+  "voucher",
+  "other",
+]);
+
+export type ExternalTenderCategory = typeof ExternalTenderCategory.Type;
+
+export class External extends Schema.TaggedClass<External, { readonly brand: unique symbol }>()(
+  "External",
+  {
+    id: Schema.String,
+    method: Schema.String,
+    amount: Money.Schema,
+    category: Schema.optionalKey(ExternalTenderCategory),
+    provider: Schema.optionalKey(Schema.String),
+    label: Schema.optionalKey(Schema.String),
+    reference: Schema.optionalKey(Schema.String),
+    metadata: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  },
+) {}
+
+export const Tender = Schema.Union([Cash, Card, GiftCard, StoreCredit, LoyaltyPoints, External]);
 
 export type Tender = typeof Tender.Type;
+
+export const isCash = (tender: Tender): tender is Cash => Predicate.isTagged(tender, "Cash");
+
+export const kind = (tender: Tender): string =>
+  Match.value(tender).pipe(
+    Match.tagsExhaustive({
+      Cash: () => "cash",
+      Card: () => "card",
+      GiftCard: () => "gift-card",
+      StoreCredit: () => "store-credit",
+      LoyaltyPoints: () => "loyalty-points",
+      External: (external) => external.method,
+    }),
+  );
+
+export const label = (tender: Tender): string =>
+  Match.value(tender).pipe(
+    Match.tagsExhaustive({
+      Cash: () => "Cash",
+      Card: (card) => (card.reference === undefined ? "Card" : `Card ${card.reference}`),
+      GiftCard: (giftCard) =>
+        giftCard.code === undefined ? "Gift card" : `Gift card ${giftCard.code}`,
+      StoreCredit: (storeCredit) =>
+        storeCredit.accountId === undefined
+          ? "Store credit"
+          : `Store credit ${storeCredit.accountId}`,
+      LoyaltyPoints: (points) =>
+        points.memberId === undefined ? "Loyalty points" : `Loyalty points ${points.memberId}`,
+      External: (external) => {
+        const base = external.label ?? external.method;
+
+        return external.reference === undefined ? base : `${base} ${external.reference}`;
+      },
+    }),
+  );
 
 export class Settlement extends Schema.Class<Settlement, { readonly brand: unique symbol }>(
   "Settlement",
@@ -127,7 +189,15 @@ const normalizeTender = (
   currency: Currency.Currency<string>,
   tender: Tender,
 ): Effect.Effect<NormalizedTender, PricingError> =>
-  Effect.map(normalizedAmount(currency, tender.amount), (amount) => ({ tender, amount }));
+  Effect.gen(function* () {
+    if (Predicate.isTagged(tender, "External") && Str.trim(tender.method).length === 0) {
+      return yield* invalid("tender.method", "External tender method must not be blank");
+    }
+
+    const amount = yield* normalizedAmount(currency, tender.amount);
+
+    return { tender, amount };
+  });
 
 const roundingForCash = (
   cashDue: Money.Money<string>,
@@ -244,12 +314,9 @@ export const settle = (
       Array.map(entries, (entry) => entry.amount),
     );
 
-    const cashEntries = Array.filter(entries, (entry) => Predicate.isTagged(entry.tender, "Cash"));
+    const cashEntries = Array.filter(entries, (entry) => isCash(entry.tender));
 
-    const nonCashEntries = Array.filter(
-      entries,
-      (entry) => !Predicate.isTagged(entry.tender, "Cash"),
-    );
+    const nonCashEntries = Array.filter(entries, (entry) => !isCash(entry.tender));
 
     const cashTotal = yield* sumMoney(
       zero,
