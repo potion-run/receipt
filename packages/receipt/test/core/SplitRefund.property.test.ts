@@ -1,10 +1,10 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as CashRounding from "../../src/CashRounding.ts";
 import * as Discount from "../../src/Discount.ts";
 import type { PricingError } from "../../src/Error.ts";
@@ -192,94 +192,88 @@ const evaluateCase = (raw: PricingCase): Effect.Effect<Model.PricingState, Tax.T
     return yield* Pipeline.evaluate(rule, initial);
   });
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-split-refund",
+describe("Split checks", () => {
+  it.effect("splits by seat with shared fractional items and penny-exact remainder", () =>
+    Effect.gen(function* () {
+      const state = makeState([
+        makeLine("line-1", 1000n),
+        makeLine("line-2", 2000n),
+        makeLine("line-3", 333n),
+      ]);
+
+      const orderDiscount = yield* Discount.proRata(
+        Discount.fixed(makeMoney(USD, 100n), "Coupon", "coupon"),
+      )(state);
+
+      const taxed = yield* Tax.rule(taxTableFor(0.1))(orderDiscount);
+      const masterTotal = yield* Ledger.grandTotal(taxed);
+
+      const groups: ReadonlyArray<Split.SplitGroup> = [
+        Split.groupWithShares("seat-a", [Split.share("line-1", "1/2"), Split.share("line-2", 1)]),
+        Split.groupWithShares("seat-b", [Split.share("line-1", "1/2"), Split.share("line-3", 1)]),
+      ];
+
+      const splits = yield* Split.bySeat(taxed, groups);
+      const total = yield* Split.sum(splits);
+
+      expect(Money.equal(total, masterTotal)).toBe(true);
+      expect(splits.length).toBe(2);
+      expect(Array.every(splits, (split) => Money.isPositive(split.amount))).toBe(true);
     }),
   );
 
-  expect(result._tag).toBe("Passed");
-};
+  it.effect("splits evenly three ways with exact minor-unit remainder", () =>
+    Effect.gen(function* () {
+      const state = makeState([makeLine("line-1", 1000n)]);
+      const splits = yield* Split.even(state, 3);
+      const total = yield* Split.sum(splits);
 
-describe("Split checks", () => {
-  it("splits by seat with shared fractional items and penny-exact remainder", () => {
-    const state = makeState([
-      makeLine("line-1", 1000n),
-      makeLine("line-2", 2000n),
-      makeLine("line-3", 333n),
-    ]);
+      expect(Array.map(splits, (split) => split.amount.amount)).toEqual([334n, 333n, 333n]);
+      expect(Money.equal(total, makeMoney(USD, 1000n))).toBe(true);
+    }),
+  );
 
-    const orderDiscount = Effect.runSync(
-      Discount.proRata(Discount.fixed(makeMoney(USD, 100n), "Coupon", "coupon"))(state),
-    );
+  it.effect("splits custom amounts and assigns the remainder", () =>
+    Effect.gen(function* () {
+      const state = makeState([makeLine("line-1", 5000n)]);
 
-    const taxed = Effect.runSync(Tax.rule(taxTableFor(0.1))(orderDiscount));
-    const masterTotal = Effect.runSync(Ledger.grandTotal(taxed));
+      const splits = yield* Split.custom(state, [makeMoney(USD, 2000n), makeMoney(USD, 500n)]);
 
-    const groups: ReadonlyArray<Split.SplitGroup> = [
-      Split.groupWithShares("seat-a", [Split.share("line-1", "1/2"), Split.share("line-2", 1)]),
-      Split.groupWithShares("seat-b", [Split.share("line-1", "1/2"), Split.share("line-3", 1)]),
-    ];
+      const total = yield* Split.sum(splits);
 
-    const splits = Effect.runSync(Split.bySeat(taxed, groups));
-    const total = Effect.runSync(Split.sum(splits));
+      expect(splits.length).toBe(3);
+      expect(splits[2]?.amount.amount).toBe(2500n);
+      expect(splits[2]?.label).toBe("Remainder");
+      expect(Money.equal(total, makeMoney(USD, 5000n))).toBe(true);
+    }),
+  );
 
-    expect(Money.equal(total, masterTotal)).toBe(true);
-    expect(splits.length).toBe(2);
-    expect(Array.every(splits, (split) => Money.isPositive(split.amount))).toBe(true);
-  });
+  it.effect("rejects custom splits that exceed the master total", () =>
+    Effect.gen(function* () {
+      const state = makeState([makeLine("line-1", 1000n)]);
 
-  it("splits evenly three ways with exact minor-unit remainder", () => {
-    const state = makeState([makeLine("line-1", 1000n)]);
-    const splits = Effect.runSync(Split.even(state, 3));
-    const total = Effect.runSync(Split.sum(splits));
+      const error = yield* Split.custom(state, [makeMoney(USD, 1200n)]).pipe(Effect.flip);
 
-    expect(Array.map(splits, (split) => split.amount.amount)).toEqual([334n, 333n, 333n]);
-    expect(Money.equal(total, makeMoney(USD, 1000n))).toBe(true);
-  });
+      expect(Predicate.isTagged(error, "InvalidPricingStateError")).toBe(true);
+    }),
+  );
 
-  it("splits custom amounts and assigns the remainder", () => {
-    const state = makeState([makeLine("line-1", 5000n)]);
+  it.effect("rejects unknown lines and unassigned lines", () =>
+    Effect.gen(function* () {
+      const state = makeState([makeLine("line-1", 1000n), makeLine("line-2", 500n)]);
 
-    const splits = Effect.runSync(
-      Split.custom(state, [makeMoney(USD, 2000n), makeMoney(USD, 500n)]),
-    );
+      const unknown = yield* Split.byItem(state, [Split.group("seat-a", ["missing"])]).pipe(
+        Effect.flip,
+      );
 
-    const total = Effect.runSync(Split.sum(splits));
+      const unassigned = yield* Split.byItem(state, [Split.group("seat-a", ["line-1"])]).pipe(
+        Effect.flip,
+      );
 
-    expect(splits.length).toBe(3);
-    expect(splits[2]?.amount.amount).toBe(2500n);
-    expect(splits[2]?.label).toBe("Remainder");
-    expect(Money.equal(total, makeMoney(USD, 5000n))).toBe(true);
-  });
-
-  it("rejects custom splits that exceed the master total", () => {
-    const state = makeState([makeLine("line-1", 1000n)]);
-
-    const error = Effect.runSync(Split.custom(state, [makeMoney(USD, 1200n)]).pipe(Effect.flip));
-
-    expect(Predicate.isTagged(error, "InvalidPricingStateError")).toBe(true);
-  });
-
-  it("rejects unknown lines and unassigned lines", () => {
-    const state = makeState([makeLine("line-1", 1000n), makeLine("line-2", 500n)]);
-
-    const unknown = Effect.runSync(
-      Split.byItem(state, [Split.group("seat-a", ["missing"])]).pipe(Effect.flip),
-    );
-
-    const unassigned = Effect.runSync(
-      Split.byItem(state, [Split.group("seat-a", ["line-1"])]).pipe(Effect.flip),
-    );
-
-    expect(Predicate.isTagged(unknown, "InvalidPricingStateError")).toBe(true);
-    expect(Predicate.isTagged(unassigned, "InvalidPricingStateError")).toBe(true);
-  });
+      expect(Predicate.isTagged(unknown, "InvalidPricingStateError")).toBe(true);
+      expect(Predicate.isTagged(unassigned, "InvalidPricingStateError")).toBe(true);
+    }),
+  );
 });
 
 describe("Refunds", () => {
@@ -294,61 +288,69 @@ describe("Refunds", () => {
     return Effect.runSync(Pipeline.evaluate(rule, state));
   };
 
-  it("reverses allocated discounts and taxes on partial line refunds", () => {
-    const state = pricedCheck();
-    const first = Effect.runSync(Refund.line(state, "line-1"));
-    const second = Effect.runSync(Refund.line(state, "line-2"));
+  it.effect("reverses allocated discounts and taxes on partial line refunds", () =>
+    Effect.gen(function* () {
+      const state = pricedCheck();
+      const first = yield* Refund.line(state, "line-1");
+      const second = yield* Refund.line(state, "line-2");
 
-    expect(first.amount.amount).toBe(990n);
-    expect(first.lines[0]?.discounts.amount).toBe(100n);
-    expect(first.lines[0]?.tax.amount).toBe(90n);
-    expect(second.amount.amount).toBe(1980n);
-    expect(first.amount.amount + second.amount.amount).toBe(2970n);
-  });
+      expect(first.amount.amount).toBe(990n);
+      expect(first.lines[0]?.discounts.amount).toBe(100n);
+      expect(first.lines[0]?.tax.amount).toBe(90n);
+      expect(second.amount.amount).toBe(1980n);
+      expect(first.amount.amount + second.amount.amount).toBe(2970n);
+    }),
+  );
 
-  it("refunds a full check line by line back to the paid total", () => {
-    const state = pricedCheck();
-    const paid = Effect.runSync(Ledger.grandTotal(state));
-    const full = Effect.runSync(Refund.full(state));
+  it.effect("refunds a full check line by line back to the paid total", () =>
+    Effect.gen(function* () {
+      const state = pricedCheck();
+      const paid = yield* Ledger.grandTotal(state);
+      const full = yield* Refund.full(state);
 
-    const lineRefunds = Effect.runSync(
-      Effect.forEach(state.lines, (line) => Refund.line(state, line.id), { concurrency: 1 }),
-    );
+      const lineRefunds = yield* Effect.forEach(
+        state.lines,
+        (line) => Refund.line(state, line.id),
+        { concurrency: 1 },
+      );
 
-    const lineTotal = Effect.runSync(sumAmounts(Array.map(lineRefunds, (refund) => refund.amount)));
+      const lineTotal = yield* sumAmounts(Array.map(lineRefunds, (refund) => refund.amount));
 
-    expect(full.amount.amount).toBe(paid.amount);
-    expect(Money.equal(lineTotal, paid)).toBe(true);
-  });
+      expect(full.amount.amount).toBe(paid.amount);
+      expect(Money.equal(lineTotal, paid)).toBe(true);
+    }),
+  );
 
-  it("handles partial amount refunds proportionally with exact totals", () => {
-    const state = pricedCheck();
-    const partial = Effect.runSync(Refund.partial(state, makeMoney(USD, 1485n)));
+  it.effect("handles partial amount refunds proportionally with exact totals", () =>
+    Effect.gen(function* () {
+      const state = pricedCheck();
+      const partial = yield* Refund.partial(state, makeMoney(USD, 1485n));
 
-    const linesTotal = Effect.runSync(sumAmounts(Array.map(partial.lines, (line) => line.amount)));
+      const linesTotal = yield* sumAmounts(Array.map(partial.lines, (line) => line.amount));
 
-    const discountTotal = Effect.runSync(
-      sumAmounts(Array.map(partial.lines, (line) => line.discounts)),
-    );
+      const discountTotal = yield* sumAmounts(Array.map(partial.lines, (line) => line.discounts));
 
-    const taxTotal = Effect.runSync(sumAmounts(Array.map(partial.lines, (line) => line.tax)));
+      const taxTotal = yield* sumAmounts(Array.map(partial.lines, (line) => line.tax));
 
-    expect(partial.amount.amount).toBe(1485n);
-    expect(Money.equal(linesTotal, makeMoney(USD, 1485n))).toBe(true);
-    expect(discountTotal.amount).toBe(150n);
-    expect(taxTotal.amount).toBe(135n);
-  });
+      expect(partial.amount.amount).toBe(1485n);
+      expect(Money.equal(linesTotal, makeMoney(USD, 1485n))).toBe(true);
+      expect(discountTotal.amount).toBe(150n);
+      expect(taxTotal.amount).toBe(135n);
+    }),
+  );
 
-  it("rejects over-refunds and zero refunds", () => {
-    const state = pricedCheck();
+  it.effect("rejects over-refunds and zero refunds", () =>
+    Effect.gen(function* () {
+      const state = pricedCheck();
 
-    const over = Effect.runSync(Refund.partial(state, makeMoney(USD, 5000n)).pipe(Effect.flip));
+      const over = yield* Refund.partial(state, makeMoney(USD, 5000n)).pipe(Effect.flip);
 
-    const zero = Effect.runSync(Refund.partial(state, makeMoney(USD, 0n)).pipe(Effect.flip));
+      const zero = yield* Refund.partial(state, makeMoney(USD, 0n)).pipe(Effect.flip);
 
-    expect(Predicate.isTagged(over, "InvalidPricingStateError")).toBe(true);
-    expect(Predicate.isTagged(zero, "InvalidPricingStateError")).toBe(true);
-  });
+      expect(Predicate.isTagged(over, "InvalidPricingStateError")).toBe(true);
+      expect(Predicate.isTagged(zero, "InvalidPricingStateError")).toBe(true);
+    }),
+  );
 });
 
 describe("Quantity refunds", () => {
@@ -363,224 +365,238 @@ describe("Quantity refunds", () => {
     return Effect.runSync(Pipeline.evaluate(rule, state));
   };
 
-  it("returns partial quantities cumulatively with exact full totals", () => {
-    const state = pricedQuantityCheck();
-    const full = Effect.runSync(Refund.line(state, "line-1"));
+  it.effect("returns partial quantities cumulatively with exact full totals", () =>
+    Effect.gen(function* () {
+      const state = pricedQuantityCheck();
+      const full = yield* Refund.line(state, "line-1");
 
-    const first = Effect.runSync(
-      Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(1) }]),
-    );
+      const first = yield* Refund.byQuantities(state, [
+        { lineId: "line-1", quantity: Count.each(1) },
+      ]);
 
-    const second = Effect.runSync(
-      Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(1) }], {
-        priorRefunds: [first],
-      }),
-    );
+      const second = yield* Refund.byQuantities(
+        state,
+        [{ lineId: "line-1", quantity: Count.each(1) }],
+        {
+          priorRefunds: [first],
+        },
+      );
 
-    const third = Effect.runSync(
-      Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(1) }], {
-        priorRefunds: [first, second],
-      }),
-    );
+      const third = yield* Refund.byQuantities(
+        state,
+        [{ lineId: "line-1", quantity: Count.each(1) }],
+        {
+          priorRefunds: [first, second],
+        },
+      );
 
-    const parts = [first, second, third];
-    const total = Effect.runSync(sumAmounts(Array.map(parts, (refund) => refund.amount)));
+      const parts = [first, second, third];
+      const total = yield* sumAmounts(Array.map(parts, (refund) => refund.amount));
 
-    const taxTotal = Effect.runSync(
-      sumAmounts(Array.map(parts, (refund) => refund.lines[0]?.tax ?? makeMoney(USD, 0n))),
-    );
+      const taxTotal = yield* sumAmounts(
+        Array.map(parts, (refund) => refund.lines[0]?.tax ?? makeMoney(USD, 0n)),
+      );
 
-    const fullTax = full.lines[0]?.tax ?? makeMoney(USD, 0n);
+      const fullTax = full.lines[0]?.tax ?? makeMoney(USD, 0n);
 
-    expect(Money.equal(total, full.amount)).toBe(true);
-    expect(Money.equal(taxTotal, fullTax)).toBe(true);
-    expect(first.lines[0]?.quantity).toBeDefined();
-    expect(Equal.equals(first.lines[0]?.quantity, Count.each(1))).toBe(true);
-  });
+      expect(Money.equal(total, full.amount)).toBe(true);
+      expect(Money.equal(taxTotal, fullTax)).toBe(true);
+      expect(first.lines[0]?.quantity).toBeDefined();
+      expect(Equal.equals(first.lines[0]?.quantity, Count.each(1))).toBe(true);
+    }),
+  );
 
-  it("tracks remaining mass quantities and rejects over-refunds", () => {
-    const state = makeState([makeQuantityLine("mass-1", 2400n, Mass.kilogram(1))]);
+  it.effect("tracks remaining mass quantities and rejects over-refunds", () =>
+    Effect.gen(function* () {
+      const state = makeState([makeQuantityLine("mass-1", 2400n, Mass.kilogram(1))]);
 
-    const first = Effect.runSync(
-      Refund.byQuantities(state, [{ lineId: "mass-1", quantity: Mass.grams(250) }]),
-    );
+      const first = yield* Refund.byQuantities(state, [
+        { lineId: "mass-1", quantity: Mass.grams(250) },
+      ]);
 
-    const remaining = Effect.runSync(Refund.remainingQuantities(state, [first]));
-    const remainingQuantity = remaining[0]?.quantity;
+      const remaining = yield* Refund.remainingQuantities(state, [first]);
+      const remainingQuantity = remaining[0]?.quantity;
 
-    const over = Effect.runSync(
-      Refund.byQuantities(state, [{ lineId: "mass-1", quantity: Mass.grams(800) }], {
-        priorRefunds: [first],
-      }).pipe(Effect.flip),
-    );
+      const over = yield* Refund.byQuantities(
+        state,
+        [{ lineId: "mass-1", quantity: Mass.grams(800) }],
+        {
+          priorRefunds: [first],
+        },
+      ).pipe(Effect.flip);
 
-    expect(remaining[0]?.lineId).toBe("mass-1");
-    expect(remainingQuantity !== undefined).toBe(true);
-    expect(
-      remainingQuantity !== undefined && Equal.equals(remainingQuantity, Mass.grams(750)),
-    ).toBe(true);
-    expect(Predicate.isTagged(over, "InvalidPricingStateError")).toBe(true);
-  });
+      expect(remaining[0]?.lineId).toBe("mass-1");
+      expect(remainingQuantity !== undefined).toBe(true);
+      expect(
+        remainingQuantity !== undefined && Equal.equals(remainingQuantity, Mass.grams(750)),
+      ).toBe(true);
+      expect(Predicate.isTagged(over, "InvalidPricingStateError")).toBe(true);
+    }),
+  );
 
-  it("refunds part of a fully discounted line without dividing by zero", () => {
-    const state = makeState([makeQuantityLine("free-1", 1000n, Count.each(2))]);
-    const discounted = Effect.runSync(Pipeline.evaluate(Discount.percent(100), state));
+  it.effect("refunds part of a fully discounted line without dividing by zero", () =>
+    Effect.gen(function* () {
+      const state = makeState([makeQuantityLine("free-1", 1000n, Count.each(2))]);
+      const discounted = yield* Pipeline.evaluate(Discount.percent(100), state);
 
-    const first = Effect.runSync(
-      Refund.byQuantities(discounted, [{ lineId: "free-1", quantity: Count.each(1) }]),
-    );
+      const first = yield* Refund.byQuantities(discounted, [
+        { lineId: "free-1", quantity: Count.each(1) },
+      ]);
 
-    const remaining = Effect.runSync(Refund.remainingQuantities(discounted, [first]));
-    const remainingQuantity = remaining[0]?.quantity;
+      const remaining = yield* Refund.remainingQuantities(discounted, [first]);
+      const remainingQuantity = remaining[0]?.quantity;
 
-    expect(first.amount.amount).toBe(0n);
-    expect(first.lines[0]?.gross.amount).toBe(1000n);
-    expect(first.lines[0]?.discounts.amount).toBe(1000n);
-    expect(remainingQuantity !== undefined && Equal.equals(remainingQuantity, Count.each(1))).toBe(
-      true,
-    );
-  });
+      expect(first.amount.amount).toBe(0n);
+      expect(first.lines[0]?.gross.amount).toBe(1000n);
+      expect(first.lines[0]?.discounts.amount).toBe(1000n);
+      expect(
+        remainingQuantity !== undefined && Equal.equals(remainingQuantity, Count.each(1)),
+      ).toBe(true);
+    }),
+  );
 
-  it("rejects invalid quantity requests and mixed prior refunds", () => {
-    const state = pricedQuantityCheck();
-    const single = makeState([makeQuantityLine("line-1", 1000n, Count.each(2))]);
-    const partial = Effect.runSync(Refund.partial(single, makeMoney(USD, 500n)));
-    const legacyFull = Effect.runSync(Refund.line(single, "line-1"));
-    const remainingAfterFull = Effect.runSync(Refund.remainingQuantities(single, [legacyFull]));
-    const remainingAfterFullQuantity = remainingAfterFull[0]?.quantity;
+  it.effect("rejects invalid quantity requests and mixed prior refunds", () =>
+    Effect.gen(function* () {
+      const state = pricedQuantityCheck();
+      const single = makeState([makeQuantityLine("line-1", 1000n, Count.each(2))]);
+      const partial = yield* Refund.partial(single, makeMoney(USD, 500n));
+      const legacyFull = yield* Refund.line(single, "line-1");
+      const remainingAfterFull = yield* Refund.remainingQuantities(single, [legacyFull]);
+      const remainingAfterFullQuantity = remainingAfterFull[0]?.quantity;
 
-    const errors = [
-      Effect.runSync(Refund.byQuantities(state, []).pipe(Effect.flip)),
-      Effect.runSync(
-        Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(4) }]).pipe(
+      const errors = [
+        yield* Refund.byQuantities(state, []).pipe(Effect.flip),
+        yield* Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(4) }]).pipe(
           Effect.flip,
         ),
-      ),
-      Effect.runSync(
-        Refund.byQuantities(state, [{ lineId: "missing", quantity: Count.each(1) }]).pipe(
+        yield* Refund.byQuantities(state, [{ lineId: "missing", quantity: Count.each(1) }]).pipe(
           Effect.flip,
         ),
-      ),
-      Effect.runSync(
-        Refund.byQuantities(state, [
+        yield* Refund.byQuantities(state, [
           { lineId: "line-1", quantity: Count.each(1) },
           { lineId: "line-1", quantity: Count.each(1) },
         ]).pipe(Effect.flip),
-      ),
-      Effect.runSync(
-        Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(0) }]).pipe(
+        yield* Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(0) }]).pipe(
           Effect.flip,
         ),
-      ),
-      Effect.runSync(
-        Refund.byQuantities(state, [{ lineId: "line-1", quantity: Mass.grams(1) }]).pipe(
+        yield* Refund.byQuantities(state, [{ lineId: "line-1", quantity: Mass.grams(1) }]).pipe(
           Effect.flip,
         ),
-      ),
-      Effect.runSync(
-        Refund.byQuantities(single, [{ lineId: "line-1", quantity: Count.each(1) }], {
+        yield* Refund.byQuantities(single, [{ lineId: "line-1", quantity: Count.each(1) }], {
           priorRefunds: [partial],
         }).pipe(Effect.flip),
-      ),
-    ];
+      ];
 
-    for (const error of errors) {
-      expect(Predicate.isTagged(error, "InvalidPricingStateError")).toBe(true);
-    }
+      for (const error of errors) {
+        expect(Predicate.isTagged(error, "InvalidPricingStateError")).toBe(true);
+      }
 
-    expect(
-      remainingAfterFullQuantity !== undefined &&
-        Equal.equals(remainingAfterFullQuantity, Count.each(0)),
-    ).toBe(true);
-  });
+      expect(
+        remainingAfterFullQuantity !== undefined &&
+          Equal.equals(remainingAfterFullQuantity, Count.each(0)),
+      ).toBe(true);
+    }),
+  );
 
-  it("supports payoutKind on refund builders and withPayoutKind", () => {
-    const state = pricedQuantityCheck();
-    const full = Effect.runSync(Refund.full(state, { payoutKind: "card", id: "refund-card" }));
-    const lineRefund = Effect.runSync(Refund.line(state, "line-1", "custom-line", "first"));
-    const linesRefund = Effect.runSync(Refund.lines(state, ["line-1"], { payoutKind: "lanka-qr" }));
+  it.effect("supports payoutKind on refund builders and withPayoutKind", () =>
+    Effect.gen(function* () {
+      const state = pricedQuantityCheck();
+      const full = yield* Refund.full(state, { payoutKind: "card", id: "refund-card" });
+      const lineRefund = yield* Refund.line(state, "line-1", "custom-line", "first");
+      const linesRefund = yield* Refund.lines(state, ["line-1"], { payoutKind: "lanka-qr" });
 
-    const partial = Effect.runSync(
-      Refund.partial(state, makeMoney(USD, 100n), { payoutKind: "cash" }),
-    );
+      const partial = yield* Refund.partial(state, makeMoney(USD, 100n), { payoutKind: "cash" });
 
-    const updated = Refund.withPayoutKind(partial, "store-credit");
+      const updated = Refund.withPayoutKind(partial, "store-credit");
 
-    const quantity = Effect.runSync(
-      Refund.byQuantities(state, [{ lineId: "line-1", quantity: Count.each(1) }], {
-        payoutKind: "card",
-      }),
-    );
+      const quantity = yield* Refund.byQuantities(
+        state,
+        [{ lineId: "line-1", quantity: Count.each(1) }],
+        {
+          payoutKind: "card",
+        },
+      );
 
-    expect(full.id).toBe("refund-card");
-    expect(full.payoutKind).toBe("card");
-    expect(lineRefund.id).toBe("custom-line");
-    expect(lineRefund.payoutKind).toBeUndefined();
-    expect(linesRefund.payoutKind).toBe("lanka-qr");
-    expect(partial.payoutKind).toBe("cash");
-    expect(updated.payoutKind).toBe("store-credit");
-    expect(Money.equal(updated.amount, partial.amount)).toBe(true);
-    expect(quantity.payoutKind).toBe("card");
-  });
+      expect(full.id).toBe("refund-card");
+      expect(full.payoutKind).toBe("card");
+      expect(lineRefund.id).toBe("custom-line");
+      expect(lineRefund.payoutKind).toBeUndefined();
+      expect(linesRefund.payoutKind).toBe("lanka-qr");
+      expect(partial.payoutKind).toBe("cash");
+      expect(updated.payoutKind).toBe("store-credit");
+      expect(Money.equal(updated.amount, partial.amount)).toBe(true);
+      expect(quantity.payoutKind).toBe("card");
+    }),
+  );
 });
 
 describe("Cash rounding", () => {
-  it("rounds Swedish and Canadian cash to the nearest five cents", () => {
-    const sek = Effect.runSync(CashRounding.round(makeMoney(SEK, 1298n), makeMoney(SEK, 5n)));
-    const cadDown = Effect.runSync(CashRounding.round(makeMoney(CAD, 1232n), makeMoney(CAD, 5n)));
-    const cadUp = Effect.runSync(CashRounding.round(makeMoney(CAD, 1233n), makeMoney(CAD, 5n)));
-    const tie = Effect.runSync(CashRounding.round(makeMoney(CAD, 1233n), makeMoney(CAD, 5n)));
+  it.effect("rounds Swedish and Canadian cash to the nearest five cents", () =>
+    Effect.gen(function* () {
+      const sek = yield* CashRounding.round(makeMoney(SEK, 1298n), makeMoney(SEK, 5n));
+      const cadDown = yield* CashRounding.round(makeMoney(CAD, 1232n), makeMoney(CAD, 5n));
+      const cadUp = yield* CashRounding.round(makeMoney(CAD, 1233n), makeMoney(CAD, 5n));
+      const tie = yield* CashRounding.round(makeMoney(CAD, 1233n), makeMoney(CAD, 5n));
 
-    expect(sek.rounded.amount).toBe(1300n);
-    expect(sek.adjustment.amount).toBe(2n);
-    expect(cadDown.rounded.amount).toBe(1230n);
-    expect(cadDown.adjustment.amount).toBe(-2n);
-    expect(cadUp.rounded.amount).toBe(1235n);
-    expect(cadUp.adjustment.amount).toBe(2n);
-    expect(tie.rounded.amount).toBe(1235n);
-  });
+      expect(sek.rounded.amount).toBe(1300n);
+      expect(sek.adjustment.amount).toBe(2n);
+      expect(cadDown.rounded.amount).toBe(1230n);
+      expect(cadDown.adjustment.amount).toBe(-2n);
+      expect(cadUp.rounded.amount).toBe(1235n);
+      expect(cadUp.adjustment.amount).toBe(2n);
+      expect(tie.rounded.amount).toBe(1235n);
+    }),
+  );
 
-  it("uses tender-specific increments and skips rounding for card tenders", () => {
-    const rules = [CashRounding.rule("cash", makeMoney(CAD, 5n))];
-    const amount = makeMoney(CAD, 1233n);
-    const cash = Effect.runSync(CashRounding.roundForTender(amount, rules, "cash"));
-    const card = Effect.runSync(CashRounding.roundForTender(amount, rules, "card"));
+  it.effect("uses tender-specific increments and skips rounding for card tenders", () =>
+    Effect.gen(function* () {
+      const rules = [CashRounding.rule("cash", makeMoney(CAD, 5n))];
+      const amount = makeMoney(CAD, 1233n);
+      const cash = yield* CashRounding.roundForTender(amount, rules, "cash");
+      const card = yield* CashRounding.roundForTender(amount, rules, "card");
 
-    expect(cash.rounded.amount).toBe(1235n);
-    expect(card.rounded.amount).toBe(1233n);
-    expect(card.adjustment.amount).toBe(0n);
+      expect(cash.rounded.amount).toBe(1235n);
+      expect(card.rounded.amount).toBe(1233n);
+      expect(card.adjustment.amount).toBe(0n);
 
-    const state = makeState([makeLine("line-1", 1233n, 1, CAD)], CAD);
-    const cashState = Effect.runSync(CashRounding.applyForTender(state, rules, "cash"));
-    const cardState = Effect.runSync(CashRounding.applyForTender(state, rules, "card"));
-    const cashTotal = Effect.runSync(Ledger.grandTotal(cashState));
+      const state = makeState([makeLine("line-1", 1233n, 1, CAD)], CAD);
+      const cashState = yield* CashRounding.applyForTender(state, rules, "cash");
+      const cardState = yield* CashRounding.applyForTender(state, rules, "card");
+      const cashTotal = yield* Ledger.grandTotal(cashState);
 
-    expect(cashTotal.amount).toBe(1235n);
-    expect(cashState.rounding.length).toBe(1);
-    expect(Equal.equals(cardState, state)).toBe(true);
-  });
+      expect(cashTotal.amount).toBe(1235n);
+      expect(cashState.rounding.length).toBe(1);
+      expect(Equal.equals(cardState, state)).toBe(true);
+    }),
+  );
 
-  it("applies a cash rounding adjustment to a pricing state", () => {
-    const state = makeState([makeLine("line-1", 1232n, 1, CAD)], CAD);
-    const rounded = Effect.runSync(CashRounding.apply(state, makeMoney(CAD, 5n)));
-    const total = Effect.runSync(Ledger.grandTotal(rounded));
+  it.effect("applies a cash rounding adjustment to a pricing state", () =>
+    Effect.gen(function* () {
+      const state = makeState([makeLine("line-1", 1232n, 1, CAD)], CAD);
+      const rounded = yield* CashRounding.apply(state, makeMoney(CAD, 5n));
+      const total = yield* Ledger.grandTotal(rounded);
 
-    expect(total.amount).toBe(1230n);
-    expect(rounded.rounding[0]?.amount.amount).toBe(-2n);
-  });
+      expect(total.amount).toBe(1230n);
+      expect(rounded.rounding[0]?.amount.amount).toBe(-2n);
+    }),
+  );
 
-  it("rejects non-positive increments", () => {
-    const error = Effect.runSync(
-      CashRounding.round(makeMoney(USD, 1000n), makeMoney(USD, 0n)).pipe(Effect.flip),
-    );
+  it.effect("rejects non-positive increments", () =>
+    Effect.gen(function* () {
+      const error = yield* CashRounding.round(makeMoney(USD, 1000n), makeMoney(USD, 0n)).pipe(
+        Effect.flip,
+      );
 
-    expect(Predicate.isTagged(error, "InvalidPricingStateError")).toBe(true);
-  });
+      expect(Predicate.isTagged(error, "InvalidPricingStateError")).toBe(true);
+    }),
+  );
 });
 
 describe("split and refund property invariants", () => {
-  it("sums seat, shared fractional, even, and custom splits to the master total", () => {
-    runProperty(pricingCaseArb, (raw) =>
+  it.effect.prop(
+    "sums seat, shared fractional, even, and custom splits to the master total",
+    { raw: pricingCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const state = yield* evaluateCase(raw);
         const masterTotal = yield* Ledger.grandTotal(state);
@@ -628,11 +644,13 @@ describe("split and refund property invariants", () => {
           Money.isPositive(seatTotal)
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-split-refund" } },
+  );
 
-  it("makes full line-by-line refunds equal the paid total", () => {
-    runProperty(pricingCaseArb, (raw) =>
+  it.effect.prop(
+    "makes full line-by-line refunds equal the paid total",
+    { raw: pricingCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const state = yield* evaluateCase(raw);
         const paid = yield* Ledger.grandTotal(state);
@@ -661,11 +679,13 @@ describe("split and refund property invariants", () => {
           Money.equal(partialLinesTotal, partialAmount)
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-split-refund" } },
+  );
 
-  it("sums partitioned quantity refunds to exact line amounts and taxes", () => {
-    runProperty(pricingCaseArb, (raw) =>
+  it.effect.prop(
+    "sums partitioned quantity refunds to exact line amounts and taxes",
+    { raw: pricingCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const state = yield* evaluateCase(raw);
 
@@ -701,6 +721,6 @@ describe("split and refund property invariants", () => {
 
         return Array.every(checks, (check) => check);
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-split-refund" } },
+  );
 });

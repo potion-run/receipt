@@ -1,10 +1,10 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Rational from "effect/Rational";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Discount from "../../src/Discount.ts";
 import * as Fx from "../../src/Fx.ts";
 import * as Ledger from "../../src/Ledger.ts";
@@ -150,221 +150,235 @@ describe("trace schemas", () => {
 });
 
 describe("rule eligibility tracing", () => {
-  it("records skipped coupons with their rejection reason", () => {
-    const state = makeState(500n, 1);
+  it.effect("records skipped coupons with their rejection reason", () =>
+    Effect.gen(function* () {
+      const state = makeState(500n, 1);
 
-    const coupon = Rule.whenEligible(
-      "coupon-20",
-      "20% off",
-      () =>
-        Trace.Ineligible.make({
-          reason: "Coupon requires a matching SKU",
-        }),
-      Discount.orderPercent(20, "20% off", "coupon-20"),
-    );
+      const coupon = Rule.whenEligible(
+        "coupon-20",
+        "20% off",
+        () =>
+          Trace.Ineligible.make({
+            reason: "Coupon requires a matching SKU",
+          }),
+        Discount.orderPercent(20, "20% off", "coupon-20"),
+      );
 
-    const traced = Effect.runSync(Trace.evaluateWithTrace(coupon, state));
-    const skipped = findSkipped(traced.trace);
+      const traced = yield* Trace.evaluateWithTrace(coupon, state);
+      const skipped = findSkipped(traced.trace);
 
-    expect(traced.trace.length).toBe(1);
-    expect(skipped?._tag).toBe("Skipped");
-    expect(skipped?.ruleId).toBe("coupon-20");
-    expect(skipped?.ruleLabel).toBe("20% off");
-    expect(skipped?.reason).toBe("Coupon requires a matching SKU");
-    expect(traced.receipt.adjustments.length).toBe(0);
-    expect(traced.receipt.totals.grandTotal.amount).toBe(500n);
-    expect(Equal.equals(Effect.runSync(Pipeline.evaluate(coupon, state)), state)).toBe(true);
-  });
+      expect(traced.trace.length).toBe(1);
+      expect(skipped?._tag).toBe("Skipped");
+      expect(skipped?.ruleId).toBe("coupon-20");
+      expect(skipped?.ruleLabel).toBe("20% off");
+      expect(skipped?.reason).toBe("Coupon requires a matching SKU");
+      expect(traced.receipt.adjustments.length).toBe(0);
+      expect(traced.receipt.totals.grandTotal.amount).toBe(500n);
+      const evaluated = yield* Pipeline.evaluate(coupon, state);
 
-  it("records applied rules and keeps untraced evaluation unchanged", () => {
-    const state = makeState(1000n, 1);
+      expect(Equal.equals(evaluated, state)).toBe(true);
+    }),
+  );
 
-    const coupon = Rule.whenEligible(
-      "coupon-10",
-      "10% off",
-      () => Trace.Eligible.make({}),
-      Discount.orderPercent(10, "10% off", "coupon-10"),
-    );
+  it.effect("records applied rules and keeps untraced evaluation unchanged", () =>
+    Effect.gen(function* () {
+      const state = makeState(1000n, 1);
 
-    const traced = Effect.runSync(Trace.evaluateWithTrace(coupon, state));
-    const applied = findApplied(traced.trace);
+      const coupon = Rule.whenEligible(
+        "coupon-10",
+        "10% off",
+        () => Trace.Eligible.make({}),
+        Discount.orderPercent(10, "10% off", "coupon-10"),
+      );
 
-    expect(applied?._tag).toBe("Applied");
-    expect(applied?.ruleId).toBe("coupon-10");
-    expect(applied?.ruleLabel).toBe("10% off");
-    expect(traced.receipt.totals.discounts.amount).toBe(100n);
-    expect(traced.receipt.totals.grandTotal.amount).toBe(900n);
+      const traced = yield* Trace.evaluateWithTrace(coupon, state);
+      const applied = findApplied(traced.trace);
 
-    const untraced = Effect.runSync(Pipeline.evaluate(coupon, state));
+      expect(applied?._tag).toBe("Applied");
+      expect(applied?.ruleId).toBe("coupon-10");
+      expect(applied?.ruleLabel).toBe("10% off");
+      expect(traced.receipt.totals.discounts.amount).toBe(100n);
+      expect(traced.receipt.totals.grandTotal.amount).toBe(900n);
 
-    expect(untraced.adjustments.length).toBe(1);
-    expect(Effect.runSync(Ledger.grandTotal(untraced)).amount).toBe(900n);
-  });
+      const untraced = yield* Pipeline.evaluate(coupon, state);
 
-  it("supports curried evaluation and metadata calls", () => {
-    const state = makeState(1000n, 1);
-    const check: Rule.EligibilityCheck = () => Trace.Eligible.make({});
-    const curried = Rule.whenEligible("curried", check)(appendAdjustment("adj-1", "Fixed", 100n));
+      expect(untraced.adjustments.length).toBe(1);
+      expect((yield* Ledger.grandTotal(untraced)).amount).toBe(900n);
+    }),
+  );
 
-    const metadata = Rule.whenEligible(
-      { id: "meta", label: "Metadata rule" },
-      check,
-      appendAdjustment("adj-2", "Fixed", 200n),
-    );
+  it.effect("supports curried evaluation and metadata calls", () =>
+    Effect.gen(function* () {
+      const state = makeState(1000n, 1);
+      const check: Rule.EligibilityCheck = () => Trace.Eligible.make({});
+      const curried = Rule.whenEligible("curried", check)(appendAdjustment("adj-1", "Fixed", 100n));
 
-    const first = Effect.runSync(Trace.evaluateWithTrace(curried)(state));
-    const second = Effect.runSync(Trace.evaluateWithTrace(state, metadata));
+      const metadata = Rule.whenEligible(
+        { id: "meta", label: "Metadata rule" },
+        check,
+        appendAdjustment("adj-2", "Fixed", 200n),
+      );
 
-    expect(first.trace[0]?.ruleId).toBe("curried");
-    expect(first.receipt.totals.grandTotal.amount).toBe(900n);
-    expect(second.trace[0]?._tag).toBe("Applied");
-    expect(second.trace[0]?.ruleLabel).toBe("Metadata rule");
-    expect(second.receipt.totals.grandTotal.amount).toBe(800n);
-  });
+      const first = yield* Trace.evaluateWithTrace(curried)(state);
+      const second = yield* Trace.evaluateWithTrace(state, metadata);
+
+      expect(first.trace[0]?.ruleId).toBe("curried");
+      expect(first.receipt.totals.grandTotal.amount).toBe(900n);
+      expect(second.trace[0]?._tag).toBe("Applied");
+      expect(second.trace[0]?.ruleLabel).toBe("Metadata rule");
+      expect(second.receipt.totals.grandTotal.amount).toBe(800n);
+    }),
+  );
 });
 
 describe("bestOf traces", () => {
-  it("records the winner as applied and losers as lost competition", () => {
-    const state = makeState(1000n, 1);
+  it.effect("records the winner as applied and losers as lost competition", () =>
+    Effect.gen(function* () {
+      const state = makeState(1000n, 1);
 
-    const tenPercent = Rule.whenEligible(
-      "coupon-10",
-      "10% off",
-      () => Trace.Eligible.make({}),
-      Discount.orderPercent(10, "10% off", "coupon-10"),
-    );
+      const tenPercent = Rule.whenEligible(
+        "coupon-10",
+        "10% off",
+        () => Trace.Eligible.make({}),
+        Discount.orderPercent(10, "10% off", "coupon-10"),
+      );
 
-    const twentyPercent = Rule.whenEligible(
-      "coupon-20",
-      "20% off",
-      () => Trace.Eligible.make({}),
-      Discount.orderPercent(20, "20% off", "coupon-20"),
-    );
+      const twentyPercent = Rule.whenEligible(
+        "coupon-20",
+        "20% off",
+        () => Trace.Eligible.make({}),
+        Discount.orderPercent(20, "20% off", "coupon-20"),
+      );
 
-    const traced = Effect.runSync(
-      Trace.evaluateWithTrace(Rule.bestOf(tenPercent, twentyPercent), state),
-    );
+      const traced = yield* Trace.evaluateWithTrace(Rule.bestOf(tenPercent, twentyPercent), state);
 
-    const lost = findLost(traced.trace);
-    const applied = findApplied(traced.trace);
+      const lost = findLost(traced.trace);
+      const applied = findApplied(traced.trace);
 
-    expect(traced.trace.length).toBe(2);
-    expect(applied?.ruleId).toBe("coupon-20");
-    expect(lost?._tag).toBe("LostCompetition");
-    expect(lost?.ruleId).toBe("coupon-10");
-    expect(lost?.winnerId).toBe("coupon-20");
-    expect(lost?.grandTotal.amount).toBe(900n);
-    expect(lost?.winnerGrandTotal.amount).toBe(800n);
-    expect(traced.receipt.totals.grandTotal.amount).toBe(800n);
+      expect(traced.trace.length).toBe(2);
+      expect(applied?.ruleId).toBe("coupon-20");
+      expect(lost?._tag).toBe("LostCompetition");
+      expect(lost?.ruleId).toBe("coupon-10");
+      expect(lost?.winnerId).toBe("coupon-20");
+      expect(lost?.grandTotal.amount).toBe(900n);
+      expect(lost?.winnerGrandTotal.amount).toBe(800n);
+      expect(traced.receipt.totals.grandTotal.amount).toBe(800n);
 
-    const untraced = Effect.runSync(
-      Pipeline.evaluate(Rule.bestOf(tenPercent, twentyPercent), state),
-    );
+      const untraced = yield* Pipeline.evaluate(Rule.bestOf(tenPercent, twentyPercent), state);
 
-    expect(Effect.runSync(Ledger.grandTotal(untraced)).amount).toBe(800n);
-  });
+      expect((yield* Ledger.grandTotal(untraced)).amount).toBe(800n);
+    }),
+  );
 
-  it("traces unnamed bestOf candidates and preserves skipped candidates", () => {
-    const state = makeState(1000n, 1);
+  it.effect("traces unnamed bestOf candidates and preserves skipped candidates", () =>
+    Effect.gen(function* () {
+      const state = makeState(1000n, 1);
 
-    const best = Effect.runSync(
-      Trace.evaluateWithTrace(
+      const best = yield* Trace.evaluateWithTrace(
         Rule.bestOf(
           appendAdjustment("adj-a", "Small", 100n),
           appendAdjustment("adj-b", "Large", 300n),
         ),
         state,
-      ),
-    );
+      );
 
-    expect(best.trace.length).toBe(2);
-    expect(best.trace[0]?._tag).toBe("LostCompetition");
-    expect(best.trace[1]?._tag).toBe("Applied");
-    expect(best.receipt.totals.grandTotal.amount).toBe(700n);
+      expect(best.trace.length).toBe(2);
+      expect(best.trace[0]?._tag).toBe("LostCompetition");
+      expect(best.trace[1]?._tag).toBe("Applied");
+      expect(best.receipt.totals.grandTotal.amount).toBe(700n);
 
-    const ineligible = Rule.whenEligible(
-      "coupon-20",
-      "20% off",
-      () => Trace.Ineligible.make({ reason: "Not eligible" }),
-      Discount.orderPercent(20, "20% off", "coupon-20"),
-    );
+      const ineligible = Rule.whenEligible(
+        "coupon-20",
+        "20% off",
+        () => Trace.Ineligible.make({ reason: "Not eligible" }),
+        Discount.orderPercent(20, "20% off", "coupon-20"),
+      );
 
-    const eligible = Rule.whenEligible(
-      "coupon-10",
-      "10% off",
-      () => Trace.Eligible.make({}),
-      Discount.orderPercent(10, "10% off", "coupon-10"),
-    );
+      const eligible = Rule.whenEligible(
+        "coupon-10",
+        "10% off",
+        () => Trace.Eligible.make({}),
+        Discount.orderPercent(10, "10% off", "coupon-10"),
+      );
 
-    const mixed = Effect.runSync(Trace.evaluateWithTrace(Rule.bestOf(ineligible, eligible), state));
-    const mixedSkipped = findSkipped(mixed.trace);
-    const mixedApplied = findApplied(mixed.trace);
+      const mixed = yield* Trace.evaluateWithTrace(Rule.bestOf(ineligible, eligible), state);
+      const mixedSkipped = findSkipped(mixed.trace);
+      const mixedApplied = findApplied(mixed.trace);
 
-    expect(mixedSkipped?.ruleId).toBe("coupon-20");
-    expect(mixedApplied?.ruleId).toBe("coupon-10");
-    expect(mixed.receipt.totals.grandTotal.amount).toBe(900n);
-  });
+      expect(mixedSkipped?.ruleId).toBe("coupon-20");
+      expect(mixedApplied?.ruleId).toBe("coupon-10");
+      expect(mixed.receipt.totals.grandTotal.amount).toBe(900n);
+    }),
+  );
 });
 
 describe("near-miss upsell hints", () => {
-  it("reports missing spend for free shipping", () => {
-    const state = makeState(1150n, 1);
+  it.effect("reports missing spend for free shipping", () =>
+    Effect.gen(function* () {
+      const state = makeState(1150n, 1);
 
-    const freeShipping = Rule.whenEligible(
-      "free-shipping",
-      "free shipping",
-      minimumSpendEligibility(2000n, "Minimum spend for free shipping not met"),
-      appendAdjustment("shipping-credit", "Free shipping", 500n),
-    );
+      const freeShipping = Rule.whenEligible(
+        "free-shipping",
+        "free shipping",
+        minimumSpendEligibility(2000n, "Minimum spend for free shipping not met"),
+        appendAdjustment("shipping-credit", "Free shipping", 500n),
+      );
 
-    const traced = Effect.runSync(Trace.evaluateWithTrace(freeShipping, state));
-    const skipped = findSkipped(traced.trace);
+      const traced = yield* Trace.evaluateWithTrace(freeShipping, state);
+      const skipped = findSkipped(traced.trace);
 
-    expect(skipped?._tag).toBe("Skipped");
-    expect(skipped?.reason).toBe("Minimum spend for free shipping not met");
-    expect(skipped?.missingAmount?.amount).toBe(850n);
-    expect(skipped?.hint).toBe("Add $8.50 more for free shipping");
-    expect(traced.hints).toEqual(["Add $8.50 more for free shipping"]);
-    expect(Trace.upsellHints(traced.trace)).toEqual(["Add $8.50 more for free shipping"]);
-    expect(traced.receipt.adjustments.length).toBe(0);
-  });
+      expect(skipped?._tag).toBe("Skipped");
+      expect(skipped?.reason).toBe("Minimum spend for free shipping not met");
+      expect(skipped?.missingAmount?.amount).toBe(850n);
+      expect(skipped?.hint).toBe("Add $8.50 more for free shipping");
+      expect(traced.hints).toEqual(["Add $8.50 more for free shipping"]);
+      expect(Trace.upsellHints(traced.trace)).toEqual(["Add $8.50 more for free shipping"]);
+      expect(traced.receipt.adjustments.length).toBe(0);
+    }),
+  );
 
-  it("reports missing quantity for bundle thresholds", () => {
-    const state = makeState(500n, 1);
+  it.effect("reports missing quantity for bundle thresholds", () =>
+    Effect.gen(function* () {
+      const state = makeState(500n, 1);
 
-    const bundle = Rule.whenEligible(
-      "bundle-3",
-      "bundle pricing",
-      minimumQuantityEligibility(2, "Add more items for bundle pricing"),
-      appendAdjustment("bundle-discount", "Bundle discount", 100n),
-    );
+      const bundle = Rule.whenEligible(
+        "bundle-3",
+        "bundle pricing",
+        minimumQuantityEligibility(2, "Add more items for bundle pricing"),
+        appendAdjustment("bundle-discount", "Bundle discount", 100n),
+      );
 
-    const traced = Effect.runSync(Trace.evaluateWithTrace(bundle, state));
-    const skipped = findSkipped(traced.trace);
+      const traced = yield* Trace.evaluateWithTrace(bundle, state);
+      const skipped = findSkipped(traced.trace);
 
-    expect(skipped?._tag).toBe("Skipped");
-    expect(skipped?.missingQuantity).toBeDefined();
-    expect(skipped?.hint).toBe("Add 1 more for bundle pricing");
-    expect(traced.hints).toEqual(["Add 1 more for bundle pricing"]);
-  });
+      expect(skipped?._tag).toBe("Skipped");
+      expect(skipped?.missingQuantity).toBeDefined();
+      expect(skipped?.hint).toBe("Add 1 more for bundle pricing");
+      expect(traced.hints).toEqual(["Add 1 more for bundle pricing"]);
+    }),
+  );
 });
 
 describe("traced receipt FX", () => {
-  it("threads a configured FX snapshot onto traced receipts", () => {
-    const fx = Fx.snapshot({
-      presentmentCurrency: USD,
-      settlementCurrency: USD,
-      rate: Rational.makeUnsafe(1n, 1n),
-      refundPolicy: "original-rate",
-    });
+  it.effect("threads a configured FX snapshot onto traced receipts", () =>
+    Effect.gen(function* () {
+      const fx = Fx.snapshot({
+        presentmentCurrency: USD,
+        settlementCurrency: USD,
+        rate: Rational.makeUnsafe(1n, 1n),
+        refundPolicy: "original-rate",
+      });
 
-    const state = makeState(1000n, 1);
+      const state = makeState(1000n, 1);
 
-    const traced = Effect.runSync(
-      Trace.evaluateWithTrace(Discount.orderPercent(10, "10% off", "coupon-10"), state, fx),
-    );
+      const traced = yield* Trace.evaluateWithTrace(
+        Discount.orderPercent(10, "10% off", "coupon-10"),
+        state,
+        fx,
+      );
 
-    expect(traced.receipt.fx?.rate.numerator).toBe(1n);
-    expect(traced.receipt.fx?.refundPolicy).toBe("original-rate");
-  });
+      expect(traced.receipt.fx?.rate.numerator).toBe(1n);
+      expect(traced.receipt.fx?.refundPolicy).toBe("original-rate");
+    }),
+  );
 });

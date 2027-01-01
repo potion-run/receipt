@@ -1,14 +1,15 @@
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 // SAFETY: @effect-diagnostics nodeBuiltinImport:off - the tree-shaking test invokes the installed Vite CLI outside an Effect runtime to inspect the bundled module graph
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "@effect/vitest";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { describe, expect, it } from "vitest";
 import { JPY } from "../../src/money/currencies/JPY.ts";
 import { KWD } from "../../src/money/currencies/KWD.ts";
 import { MGA } from "../../src/money/currencies/MGA.ts";
@@ -98,74 +99,76 @@ describe("Format", () => {
 });
 
 describe("Format tree-shaking", () => {
-  it("retains only USD and money internals when importing Money and USD", () => {
-    const root = fileURLToPath(new URL("../../../..", import.meta.url));
-    const vite = join(root, "node_modules", ".bin", "vite");
-    const entry = fileURLToPath(new URL("./fixtures/tree-shake.ts", import.meta.url));
-    const outDir = mkdtempSync(join(tmpdir(), "recipt-money-tree-shake-"));
+  it.effect("retains only USD and money internals when importing Money and USD", () =>
+    Effect.gen(function* () {
+      const root = fileURLToPath(new URL("../../../..", import.meta.url));
+      const vite = join(root, "node_modules", ".bin", "vite");
+      const entry = fileURLToPath(new URL("./fixtures/tree-shake.ts", import.meta.url));
+      const outDir = mkdtempSync(join(tmpdir(), "recipt-money-tree-shake-"));
 
-    try {
-      const result = spawnSync(
-        vite,
-        [
-          "build",
-          "--ssr",
-          entry,
-          "--outDir",
-          outDir,
-          "--sourcemap",
-          "--minify",
-          "false",
-          "--logLevel",
-          "error",
-          "--emptyOutDir",
-        ],
-        { cwd: root, encoding: "utf8" },
-      );
+      try {
+        const result = spawnSync(
+          vite,
+          [
+            "build",
+            "--ssr",
+            entry,
+            "--outDir",
+            outDir,
+            "--sourcemap",
+            "--minify",
+            "false",
+            "--logLevel",
+            "error",
+            "--emptyOutDir",
+          ],
+          { cwd: root, encoding: "utf8" },
+        );
 
-      expect(result.status).toBe(0);
-      expect(result.stderr).toBe("");
+        expect(result.status).toBe(0);
+        expect(result.stderr).toBe("");
 
-      const sourceMap = Effect.runSync(
-        Schema.decodeEffect(Schema.fromJsonString(SourceMapSchema))(
+        const sourceMap = yield* Schema.decodeEffect(Schema.fromJsonString(SourceMapSchema))(
           readFileSync(join(outDir, "tree-shake.js.map"), "utf8"),
-        ),
-      );
+        );
 
-      const sources = sourceMap.sources;
+        const sources = sourceMap.sources;
 
-      const currencySources = Array.filter(sources, (source) =>
-        Str.includes(source, "/packages/receipt/src/money/currencies/"),
-      );
+        const currencySources = Array.filter(sources, (source) =>
+          Str.includes(source, "/packages/receipt/src/money/currencies/"),
+        );
 
-      expect(
-        Array.some(sources, (source) =>
-          Str.endsWith(source, "/packages/receipt/src/money/Money.ts"),
-        ),
-      ).toBe(true);
-      expect(
-        Array.some(sources, (source) =>
-          Str.endsWith(source, "/packages/receipt/src/money/currencies/USD.ts"),
-        ),
-      ).toBe(true);
-      expect(Array.map(currencySources, (source) => Str.split(source, "/").at(-1))).toEqual([
-        "USD.ts",
-      ]);
-      expect(
-        Array.some(sources, (source) =>
-          Str.endsWith(source, "/packages/receipt/src/money/Format.ts"),
-        ),
-      ).toBe(false);
-      expect(
-        Array.some(sources, (source) =>
-          /\/packages\/receipt\/src\/(units|presets|printer|persistence)\//u.test(source),
-        ),
-      ).toBe(false);
-      expect(
-        Array.some(sources, (source) => /\/packages\/receipt\/src\/[A-Z][^/]+\.ts$/u.test(source)),
-      ).toBe(false);
-    } finally {
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  });
+        expect(
+          Array.some(sources, (source) =>
+            Str.endsWith(source, "/packages/receipt/src/money/Money.ts"),
+          ),
+        ).toBe(true);
+        expect(
+          Array.some(sources, (source) =>
+            Str.endsWith(source, "/packages/receipt/src/money/currencies/USD.ts"),
+          ),
+        ).toBe(true);
+        expect(Array.map(currencySources, (source) => Str.split(source, "/").at(-1))).toEqual([
+          "USD.ts",
+        ]);
+        expect(
+          Array.some(sources, (source) =>
+            Str.endsWith(source, "/packages/receipt/src/money/Format.ts"),
+          ),
+        ).toBe(false);
+        expect(
+          Array.some(sources, (source) =>
+            /\/packages\/receipt\/src\/(units|presets|printer|persistence)\//u.test(source),
+          ),
+        ).toBe(false);
+        expect(
+          Array.some(sources, (source) =>
+            /\/packages\/receipt\/src\/[A-Z][^/]+\.ts$/u.test(source),
+          ),
+        ).toBe(false);
+      } finally {
+        rmSync(outDir, { recursive: true, force: true });
+      }
+    }),
+  );
 });

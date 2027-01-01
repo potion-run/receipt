@@ -1,9 +1,9 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import type { PricingError } from "../../src/Error.ts";
 import * as Ledger from "../../src/Ledger.ts";
 import * as Model from "../../src/Model.ts";
@@ -378,20 +378,6 @@ const shiftCaseArb: Arbitrary.Arbitrary<ShiftCase> = Arbitrary.map(
   }),
 );
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-shift-report",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
-
 const totalOf = (values: ReadonlyArray<bigint>): bigint =>
   Array.reduce(values, 0n, (total, value) => total + value);
 
@@ -547,9 +533,9 @@ const buildCashFlowSummary = (
   });
 
 describe("ShiftReport", () => {
-  it("summarizes mixed receipts, settlements, refunds, and drawer events", () => {
-    const input = Effect.runSync(
-      buildShift({
+  it.effect("summarizes mixed receipts, settlements, refunds, and drawer events", () =>
+    Effect.gen(function* () {
+      const input = yield* buildShift({
         receipts: [
           {
             unitPrice: 1000n,
@@ -605,32 +591,34 @@ describe("ShiftReport", () => {
           cashDrops: [300n],
           countedCash: 1750n,
         },
-      }),
-    );
+      });
 
-    const summary = Effect.runSync(ShiftReport.summarize(input));
+      const summary = yield* ShiftReport.summarize(input);
 
-    expect(summary.receiptCount).toBe(2);
-    expect(summary.receiptTotals.grandTotal.amount).toBe(2975n);
-    expect(Array.map(summary.taxTotals, (tax) => [tax.rateId, tax.amount.amount])).toEqual([
-      ["vat-reduced", 25n],
-      ["vat-standard", 500n],
-    ]);
-    expect(
-      Array.map(summary.tenderTotals, (tender) => [tender.kind, tender.amount.amount]),
-    ).toEqual([
-      ["cash", 2000n],
-      ["card", 500n],
-      ["gift-card", 0n],
-      ["store-credit", 0n],
-      ["loyalty-points", 0n],
-    ]);
-    expect(summary.expectedCashDrawer.amount).toBe(1750n);
-    expect(summary.overShortVariance.amount).toBe(0n);
-  });
+      expect(summary.receiptCount).toBe(2);
+      expect(summary.receiptTotals.grandTotal.amount).toBe(2975n);
+      expect(Array.map(summary.taxTotals, (tax) => [tax.rateId, tax.amount.amount])).toEqual([
+        ["vat-reduced", 25n],
+        ["vat-standard", 500n],
+      ]);
+      expect(
+        Array.map(summary.tenderTotals, (tender) => [tender.kind, tender.amount.amount]),
+      ).toEqual([
+        ["cash", 2000n],
+        ["card", 500n],
+        ["gift-card", 0n],
+        ["store-credit", 0n],
+        ["loyalty-points", 0n],
+      ]);
+      expect(summary.expectedCashDrawer.amount).toBe(1750n);
+      expect(summary.overShortVariance.amount).toBe(0n);
+    }),
+  );
 
-  it("reconciles expected cash and over/short variance for arbitrary shifts", () => {
-    runProperty(shiftCaseArb, (raw) =>
+  it.effect.prop(
+    "reconciles expected cash and over/short variance for arbitrary shifts",
+    { raw: shiftCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const input = yield* buildShift(raw);
         const summary = yield* ShiftReport.summarize(input);
@@ -658,12 +646,12 @@ describe("ShiftReport", () => {
           summary.countedCash.amount === raw.drawer.countedCash
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-shift-report" } },
+  );
 
-  it("deducts only cash refunds from the expected cash drawer", () => {
-    const buildSummary = (payoutKind: string): ShiftReport.ShiftSummary =>
-      Effect.runSync(
+  it.effect("deducts only cash refunds from the expected cash drawer", () =>
+    Effect.gen(function* () {
+      const buildSummary = (payoutKind: string) =>
         Effect.gen(function* () {
           const receipt = yield* buildReceipt({
             unitPrice: 8000n,
@@ -699,63 +687,63 @@ describe("ShiftReport", () => {
               countedCash: makeMoney(10000n),
             }),
           );
-        }),
-      );
+        });
 
-    const cardSummary = buildSummary("card");
-    expect(cardSummary.refundTotal.amount).toBe(3000n);
-    expect(cardSummary.cashRefunded.amount).toBe(0n);
-    expect(cardSummary.nonCashRefunded.amount).toBe(3000n);
-    expect(cardSummary.expectedCashDrawer.amount).toBe(18000n);
+      const cardSummary = yield* buildSummary("card");
+      expect(cardSummary.refundTotal.amount).toBe(3000n);
+      expect(cardSummary.cashRefunded.amount).toBe(0n);
+      expect(cardSummary.nonCashRefunded.amount).toBe(3000n);
+      expect(cardSummary.expectedCashDrawer.amount).toBe(18000n);
 
-    const cashSummary = buildSummary("cash");
-    expect(cashSummary.cashRefunded.amount).toBe(3000n);
-    expect(cashSummary.nonCashRefunded.amount).toBe(0n);
-    expect(cashSummary.expectedCashDrawer.amount).toBe(15000n);
+      const cashSummary = yield* buildSummary("cash");
+      expect(cashSummary.cashRefunded.amount).toBe(3000n);
+      expect(cashSummary.nonCashRefunded.amount).toBe(0n);
+      expect(cashSummary.expectedCashDrawer.amount).toBe(15000n);
 
-    const legacySummary = buildSummary("legacy");
-    expect(legacySummary.cashRefunded.amount).toBe(3000n);
-    expect(legacySummary.nonCashRefunded.amount).toBe(0n);
-    expect(legacySummary.expectedCashDrawer.amount).toBe(15000n);
-  });
+      const legacySummary = yield* buildSummary("legacy");
+      expect(legacySummary.cashRefunded.amount).toBe(3000n);
+      expect(legacySummary.nonCashRefunded.amount).toBe(0n);
+      expect(legacySummary.expectedCashDrawer.amount).toBe(15000n);
+    }),
+  );
 
-  it("groups external tenders by method after built-in tender kinds", () => {
-    const receipt = Effect.runSync(buildReceipt(settlementBasisRaw));
+  it.effect("groups external tenders by method after built-in tender kinds", () =>
+    Effect.gen(function* () {
+      const receipt = yield* buildReceipt(settlementBasisRaw);
 
-    const settlement = Effect.runSync(
-      Tender.settle(receipt, [
+      const settlement = yield* Tender.settle(receipt, [
         Tender.External.make({ id: "ext-upi", method: "upi", amount: makeMoney(200n) }),
         Tender.Cash.make({ id: "cash-1", amount: makeMoney(100n) }),
         Tender.External.make({ id: "ext-pix", method: "pix", amount: makeMoney(300n) }),
         Tender.External.make({ id: "ext-pix-2", method: "pix", amount: makeMoney(100n) }),
-      ]),
-    );
+      ]);
 
-    const summary = Effect.runSync(
-      ShiftReport.summarize(
+      const summary = yield* ShiftReport.summarize(
         ShiftReport.ShiftInput.make({
           currency: USD,
           settlements: [settlement],
         }),
-      ),
-    );
+      );
 
-    expect(
-      Array.map(summary.tenderTotals, (tender) => [tender.kind, tender.amount.amount]),
-    ).toEqual([
-      ["cash", 100n],
-      ["card", 0n],
-      ["gift-card", 0n],
-      ["store-credit", 0n],
-      ["loyalty-points", 0n],
-      ["pix", 400n],
-      ["upi", 200n],
-    ]);
-    expect(summary.cashReceived.amount).toBe(100n);
-  });
+      expect(
+        Array.map(summary.tenderTotals, (tender) => [tender.kind, tender.amount.amount]),
+      ).toEqual([
+        ["cash", 100n],
+        ["card", 0n],
+        ["gift-card", 0n],
+        ["store-credit", 0n],
+        ["loyalty-points", 0n],
+        ["pix", 400n],
+        ["upi", 200n],
+      ]);
+      expect(summary.cashReceived.amount).toBe(100n);
+    }),
+  );
 
-  it("reconciles cash and non-cash refunds across mixed tenders and drawer events", () => {
-    runProperty(cashFlowCaseArb, (raw) =>
+  it.effect.prop(
+    "reconciles cash and non-cash refunds across mixed tenders and drawer events",
+    { raw: cashFlowCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const summary = yield* buildCashFlowSummary(raw);
 
@@ -839,11 +827,13 @@ describe("ShiftReport", () => {
           Equal.equals(actualTenderTotals, expectedTenderTotals)
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-shift-report" } },
+  );
 
-  it("keeps aggregation invariant under receipt input ordering", () => {
-    runProperty(shiftCaseArb, (raw) =>
+  it.effect.prop(
+    "keeps aggregation invariant under receipt input ordering",
+    { raw: shiftCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const input = yield* buildShift(raw);
 
@@ -857,6 +847,6 @@ describe("ShiftReport", () => {
 
         return Equal.equals(summary, reversedSummary);
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-shift-report" } },
+  );
 });

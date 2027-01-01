@@ -1,8 +1,9 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Array from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
-import { describe, expect, it } from "vitest";
 import * as Ledger from "../../src/Ledger.ts";
 import * as Model from "../../src/Model.ts";
 import { USD } from "../../src/money/currencies/USD.ts";
@@ -70,12 +71,14 @@ class SurchargeService extends Context.Service<
 >()("@potion.run/receipt/test/core/Rule.test/SurchargeService") {}
 
 describe("Rule combinators", () => {
-  it("keeps state unchanged with identity", () => {
-    const state = makeState();
-    const result = Effect.runSync(Rule.identity(state));
+  it.effect("keeps state unchanged with identity", () =>
+    Effect.gen(function* () {
+      const state = makeState();
+      const result = yield* Rule.identity(state);
 
-    expect(Equal.equals(result, state)).toBe(true);
-  });
+      expect(Equal.equals(result, state)).toBe(true);
+    }),
+  );
 
   it("composes pure and effectful rules through sequence", () => {
     const pureRule = appendAdjustment("adj-1", "Coupon", 100n);
@@ -123,21 +126,23 @@ describe("Rule combinators", () => {
     expect(error).toBe("rule failed");
   });
 
-  it("applies rules conditionally with when", () => {
-    const state = makeState();
-    const rule = appendAdjustment("adj-1", "Coupon", 100n);
-    const applied = Effect.runSync(Rule.when((current) => current.lines.length === 2, rule)(state));
-    const skipped = Effect.runSync(Rule.when(() => false, rule)(state));
+  it.effect("applies rules conditionally with when", () =>
+    Effect.gen(function* () {
+      const state = makeState();
+      const rule = appendAdjustment("adj-1", "Coupon", 100n);
+      const applied = yield* Rule.when((current) => current.lines.length === 2, rule)(state);
+      const skipped = yield* Rule.when(() => false, rule)(state);
 
-    expect(applied.adjustments.length).toBe(1);
-    expect(Equal.equals(skipped, state)).toBe(true);
-  });
+      expect(applied.adjustments.length).toBe(1);
+      expect(Equal.equals(skipped, state)).toBe(true);
+    }),
+  );
 
-  it("transforms each line with forLines", () => {
-    const state = makeState();
+  it.effect("transforms each line with forLines", () =>
+    Effect.gen(function* () {
+      const state = makeState();
 
-    const updated = Effect.runSync(
-      Rule.forLines((line, index) =>
+      const updated = yield* Rule.forLines((line, index) =>
         Effect.succeed(
           Model.LineItem.make({
             id: line.id,
@@ -147,75 +152,86 @@ describe("Rule combinators", () => {
             modifiers: line.modifiers,
           }),
         ),
-      )(state),
-    );
+      )(state);
 
-    expect(updated.lines[0].name).toBe("Coffee-0");
-    expect(updated.lines[1].name).toBe("Tea-1");
-    expect(updated.adjustments.length).toBe(0);
-  });
+      expect(updated.lines[0].name).toBe("Coffee-0");
+      expect(updated.lines[1].name).toBe("Tea-1");
+      expect(updated.adjustments.length).toBe(0);
+    }),
+  );
 
-  it("picks the lowest grand total with bestOf without sharing candidate mutations", () => {
-    const state = makeState();
-    const largerDiscount = appendAdjustment("adj-a", "A", 100n);
-    const smallerDiscount = appendAdjustment("adj-b", "B", 300n);
-    const result = Effect.runSync(Rule.bestOf(largerDiscount, smallerDiscount)(state));
+  it.effect("picks the lowest grand total with bestOf without sharing candidate mutations", () =>
+    Effect.gen(function* () {
+      const state = makeState();
+      const largerDiscount = appendAdjustment("adj-a", "A", 100n);
+      const smallerDiscount = appendAdjustment("adj-b", "B", 300n);
+      const result = yield* Rule.bestOf(largerDiscount, smallerDiscount)(state);
 
-    expect(result.adjustments.length).toBe(1);
-    expect(result.adjustments[0].label).toBe("B");
-    expect(result.adjustments[0].amount.amount).toBe(300n);
-    expect(state.adjustments.length).toBe(0);
-    expect(Effect.runSync(Ledger.grandTotal(state)).amount).toBe(1000n);
-    expect(Effect.runSync(Ledger.grandTotal(result)).amount).toBe(700n);
-  });
+      expect(result.adjustments.length).toBe(1);
+      expect(result.adjustments[0].label).toBe("B");
+      expect(result.adjustments[0].amount.amount).toBe(300n);
+      expect(state.adjustments.length).toBe(0);
+      expect((yield* Ledger.grandTotal(state)).amount).toBe(1000n);
+      expect((yield* Ledger.grandTotal(result)).amount).toBe(700n);
+    }),
+  );
 
-  it("stops after the first matching rule with exclusive", () => {
-    const state = makeState();
-    const noMatch = Rule.when(() => false, appendAdjustment("adj-a", "A", 100n));
-    const firstMatch = appendAdjustment("adj-b", "B", 200n);
-    const laterMatch = appendAdjustment("adj-c", "C", 300n);
-    const result = Effect.runSync(Rule.exclusive(noMatch, firstMatch, laterMatch)(state));
+  it.effect("stops after the first matching rule with exclusive", () =>
+    Effect.gen(function* () {
+      const state = makeState();
+      const noMatch = Rule.when(() => false, appendAdjustment("adj-a", "A", 100n));
+      const firstMatch = appendAdjustment("adj-b", "B", 200n);
+      const laterMatch = appendAdjustment("adj-c", "C", 300n);
+      const result = yield* Rule.exclusive(noMatch, firstMatch, laterMatch)(state);
 
-    expect(result.adjustments.length).toBe(1);
-    expect(result.adjustments[0].label).toBe("B");
-  });
+      expect(result.adjustments.length).toBe(1);
+      expect(result.adjustments[0].label).toBe("B");
+    }),
+  );
 
-  it("caps total discounts with cap in both call styles", () => {
-    const state = makeState();
-    const rule = appendAdjustment("adj-1", "Coupon", 150n);
-    const capped = Effect.runSync(Rule.cap(makeMoney(100n), rule)(state));
-    const curried = Effect.runSync(Rule.cap(makeMoney(100n))(rule)(state));
+  it.effect("caps total discounts with cap in both call styles", () =>
+    Effect.gen(function* () {
+      const state = makeState();
+      const rule = appendAdjustment("adj-1", "Coupon", 150n);
+      const capped = yield* Rule.cap(makeMoney(100n), rule)(state);
+      const curried = yield* Rule.cap(makeMoney(100n))(rule)(state);
 
-    const underLimit = Effect.runSync(
-      Rule.cap(makeMoney(200n), appendAdjustment("adj-1", "Coupon", 50n))(state),
-    );
+      const underLimit = yield* Rule.cap(
+        makeMoney(200n),
+        appendAdjustment("adj-1", "Coupon", 50n),
+      )(state);
 
-    expect(Effect.runSync(Ledger.discounts(capped)).amount).toBe(100n);
-    expect(capped.adjustments[0].amount.amount).toBe(100n);
-    expect(Effect.runSync(Ledger.discounts(curried)).amount).toBe(100n);
-    expect(Effect.runSync(Ledger.discounts(underLimit)).amount).toBe(50n);
-  });
+      expect((yield* Ledger.discounts(capped)).amount).toBe(100n);
+      expect(capped.adjustments[0].amount.amount).toBe(100n);
+      expect((yield* Ledger.discounts(curried)).amount).toBe(100n);
+      expect((yield* Ledger.discounts(underLimit)).amount).toBe(50n);
+    }),
+  );
 
-  it("allocates order-level adjustments across lines proportionally", () => {
-    const state = makeState();
-    const orderDiscount = appendAdjustment("adj-order", "Order coupon", 100n);
-    const result = Effect.runSync(Rule.allocate(orderDiscount)(state));
+  it.effect("allocates order-level adjustments across lines proportionally", () =>
+    Effect.gen(function* () {
+      const state = makeState();
+      const orderDiscount = appendAdjustment("adj-order", "Order coupon", 100n);
+      const result = yield* Rule.allocate(orderDiscount)(state);
 
-    expect(result.adjustments.length).toBe(2);
-    expect(result.adjustments[0].lineId).toBe("line-1");
-    expect(result.adjustments[0].amount.amount).toBe(60n);
-    expect(result.adjustments[1].lineId).toBe("line-2");
-    expect(result.adjustments[1].amount.amount).toBe(40n);
-    expect(Effect.runSync(Ledger.discounts(result)).amount).toBe(100n);
-    expect(state.adjustments.length).toBe(0);
-  });
+      expect(result.adjustments.length).toBe(2);
+      expect(result.adjustments[0].lineId).toBe("line-1");
+      expect(result.adjustments[0].amount.amount).toBe(60n);
+      expect(result.adjustments[1].lineId).toBe("line-2");
+      expect(result.adjustments[1].amount.amount).toBe(40n);
+      expect((yield* Ledger.discounts(result)).amount).toBe(100n);
+      expect(state.adjustments.length).toBe(0);
+    }),
+  );
 
-  it("exposes penny-exact allocation for explicit ratios", () => {
-    const shares = Effect.runSync(Rule.allocate(makeMoney(100n), [1n, 1n, 1n]));
+  it.effect("exposes penny-exact allocation for explicit ratios", () =>
+    Effect.gen(function* () {
+      const shares = yield* Rule.allocate(makeMoney(100n), [1n, 1n, 1n]);
 
-    expect(shares.length).toBe(3);
-    expect(Array.reduce(shares, 0n, (total, share) => total + share.amount)).toBe(100n);
-  });
+      expect(shares.length).toBe(3);
+      expect(Array.reduce(shares, 0n, (total, share) => total + share.amount)).toBe(100n);
+    }),
+  );
 });
 
 describe("Pipeline evaluation", () => {

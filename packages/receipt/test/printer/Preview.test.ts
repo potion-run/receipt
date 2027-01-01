@@ -1,6 +1,7 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Array from "effect/Array";
 import * as Str from "effect/String";
-import { describe, expect, it } from "vitest";
 import * as CheckDigit from "../../src/barcode/CheckDigit.ts";
 import * as Doc from "../../src/printer/Doc.ts";
 import * as Svg from "../../src/printer/Svg.ts";

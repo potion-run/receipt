@@ -1,5 +1,6 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Effect from "effect/Effect";
-import { describe, expect, it } from "vitest";
 import * as Code39 from "../../src/barcode/Code39.ts";
 
 const run = (data: string, options?: Code39.Code39Options) =>

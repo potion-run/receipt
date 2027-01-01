@@ -1,8 +1,9 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Profile from "../../src/printer/Profile.ts";
 
 describe("PrinterProfile", () => {
@@ -17,26 +18,26 @@ describe("PrinterProfile", () => {
     expect(Profile.defaultProfile.vendor).toBe("Generic");
   });
 
-  it("decodes and validates every profile through ProfileSchema", () => {
-    for (const name of Profile.profileNames) {
-      const profile = Profile.profiles[name];
+  it.effect("decodes and validates every profile through ProfileSchema", () =>
+    Effect.gen(function* () {
+      for (const name of Profile.profileNames) {
+        const profile = Profile.profiles[name];
 
-      expect(profile).toBeDefined();
-      expect(Schema.is(Profile.ProfileSchema)(profile)).toBe(true);
-      expect(Record.keys(profile?.features ?? {})).toHaveLength(13);
+        expect(profile).toBeDefined();
+        expect(Schema.is(Profile.ProfileSchema)(profile)).toBe(true);
+        expect(Record.keys(profile?.features ?? {})).toHaveLength(13);
 
-      for (const value of Record.values(profile?.features ?? {})) {
-        expect(value).toBeTypeOf("boolean");
+        for (const value of Record.values(profile?.features ?? {})) {
+          expect(value).toBeTypeOf("boolean");
+        }
       }
-    }
 
-    const decoded = Effect.runSync(
-      Schema.decodeEffect(Profile.ProfileSchema)(Profile.defaultProfile),
-    );
+      const decoded = yield* Schema.decodeEffect(Profile.ProfileSchema)(Profile.defaultProfile);
 
-    expect(decoded.name).toBe("Default");
-    expect(decoded.fonts["0"]?.columns).toBe(42);
-  });
+      expect(decoded.name).toBe("Default");
+      expect(decoded.fonts["0"]?.columns).toBe(42);
+    }),
+  );
 
   it("looks up profiles by name and resolves names or profile objects", () => {
     expect(Option.getOrThrow(Profile.getProfile())).toBe(Profile.defaultProfile);

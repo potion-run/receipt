@@ -1,10 +1,10 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Discount from "../../src/Discount.ts";
 import * as Ledger from "../../src/Ledger.ts";
 import * as Model from "../../src/Model.ts";
@@ -296,23 +296,11 @@ const appliedDiscountFor = (
   );
 };
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 30,
-      seed: "recipt-core-promo-solver",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
-
 describe("PromoSolver property invariants", () => {
-  it("satisfies compatibility, exhaustive optimality, permutation invariance, and budget caps", () => {
-    runProperty(rawCandidatesArb, (raws) =>
+  it.effect.prop(
+    "satisfies compatibility, exhaustive optimality, permutation invariance, and budget caps",
+    { raws: rawCandidatesArb },
+    ({ raws }) =>
       Effect.gen(function* () {
         const state = makeState();
         const candidates = buildCandidates(raws);
@@ -423,137 +411,143 @@ describe("PromoSolver property invariants", () => {
 
         return pairwiseOk && exhaustiveOk && singlesOk && appliedDiscountsOk && permutationOk;
       }),
-    );
-  });
+    { arbitrary: { runs: 30, seed: "recipt-core-promo-solver" } },
+  );
 });
 
 describe("PromoSolver rules", () => {
-  it("caps budgeted discounts, skips exhausted budgets with trace, and composes as a rule", () => {
-    const state = makeState();
+  it.effect(
+    "caps budgeted discounts, skips exhausted budgets with trace, and composes as a rule",
+    () =>
+      Effect.gen(function* () {
+        const state = makeState();
 
-    const candidates: ReadonlyArray<PromoSolver.PromotionCandidate> = [
-      {
-        id: "product-1",
-        label: "Product promo",
-        promotionClass: "product",
-        combinesWith: PromoSolver.CombinesWith.make({
-          product: true,
-          order: true,
-          shipping: true,
-        }),
-        rule: Discount.fixed(money(1000n), "Product promo", "product-1"),
-        priority: 1,
-      },
-      {
-        id: "order-1",
-        label: "Order promo",
-        promotionClass: "order",
-        combinesWith: PromoSolver.CombinesWith.make({
-          product: true,
-          order: true,
-          shipping: true,
-        }),
-        rule: Discount.fixed(money(3000n), "Order promo", "order-1"),
-        budgetRemaining: money(1500n),
-      },
-      {
-        id: "exhausted",
-        label: "Exhausted promo",
-        promotionClass: "shipping",
-        combinesWith: PromoSolver.CombinesWith.make({
-          product: true,
-          order: true,
-          shipping: true,
-        }),
-        rule: Discount.fixed(money(500n), "Exhausted promo", "exhausted"),
-        budgetRemaining: money(0n),
-      },
-    ];
+        const candidates: ReadonlyArray<PromoSolver.PromotionCandidate> = [
+          {
+            id: "product-1",
+            label: "Product promo",
+            promotionClass: "product",
+            combinesWith: PromoSolver.CombinesWith.make({
+              product: true,
+              order: true,
+              shipping: true,
+            }),
+            rule: Discount.fixed(money(1000n), "Product promo", "product-1"),
+            priority: 1,
+          },
+          {
+            id: "order-1",
+            label: "Order promo",
+            promotionClass: "order",
+            combinesWith: PromoSolver.CombinesWith.make({
+              product: true,
+              order: true,
+              shipping: true,
+            }),
+            rule: Discount.fixed(money(3000n), "Order promo", "order-1"),
+            budgetRemaining: money(1500n),
+          },
+          {
+            id: "exhausted",
+            label: "Exhausted promo",
+            promotionClass: "shipping",
+            combinesWith: PromoSolver.CombinesWith.make({
+              product: true,
+              order: true,
+              shipping: true,
+            }),
+            rule: Discount.fixed(money(500n), "Exhausted promo", "exhausted"),
+            budgetRemaining: money(0n),
+          },
+        ];
 
-    const result = Effect.runSync(PromoSolver.solve(state, candidates));
-    const discounts = Effect.runSync(Ledger.discounts(result.state));
+        const result = yield* PromoSolver.solve(state, candidates);
+        const discounts = yield* Ledger.discounts(result.state);
 
-    expect(result.appliedIds).toEqual(["product-1", "order-1"]);
-    expect(result.rejectedIds).toEqual(["exhausted"]);
-    expect(discounts.amount).toBe(2500n);
-    expect(Effect.runSync(appliedDiscountFor(result.state, "order-1")).amount).toBe(1500n);
+        expect(result.appliedIds).toEqual(["product-1", "order-1"]);
+        expect(result.rejectedIds).toEqual(["exhausted"]);
+        expect(discounts.amount).toBe(2500n);
+        expect((yield* appliedDiscountFor(result.state, "order-1")).amount).toBe(1500n);
 
-    const skipped = Array.findFirst(result.trace, (entry) => entry.ruleId === "exhausted");
+        const skipped = Array.findFirst(result.trace, (entry) => entry.ruleId === "exhausted");
 
-    expect(Option.isSome(skipped) && Schema.is(Trace.Skipped)(skipped.value)).toBe(true);
+        expect(Option.isSome(skipped) && Schema.is(Trace.Skipped)(skipped.value)).toBe(true);
 
-    const evaluated = Effect.runSync(Pipeline.evaluate(PromoSolver.rule(candidates), state));
+        const evaluated = yield* Pipeline.evaluate(PromoSolver.rule(candidates), state);
 
-    expect(Equal.equals(evaluated, result.state)).toBe(true);
+        expect(Equal.equals(evaluated, result.state)).toBe(true);
 
-    const traced = Effect.runSync(Trace.evaluateWithTrace(PromoSolver.rule(candidates), state));
+        const traced = yield* Trace.evaluateWithTrace(PromoSolver.rule(candidates), state);
 
-    expect(traced.entries.length).toBe(result.trace.length);
-    expect(traced.receipt.totals.grandTotal.amount).toBe(10000n);
-  });
+        expect(traced.entries.length).toBe(result.trace.length);
+        expect(traced.receipt.totals.grandTotal.amount).toBe(10000n);
+      }),
+  );
 
-  it("respects maxStackDepth, maxCandidates guards, and exclusive groups", () => {
-    const state = makeState();
+  it.effect("respects maxStackDepth, maxCandidates guards, and exclusive groups", () =>
+    Effect.gen(function* () {
+      const state = makeState();
 
-    const candidates: ReadonlyArray<PromoSolver.PromotionCandidate> = [
-      {
-        id: "a",
-        label: "Promo A",
-        promotionClass: "product",
-        combinesWith: PromoSolver.CombinesWith.make({
-          product: true,
-          order: true,
-          shipping: true,
-        }),
-        rule: Discount.fixed(money(1000n), "Promo A", "a"),
-        priority: 1,
-      },
-      {
-        id: "b",
-        label: "Promo B",
-        promotionClass: "order",
-        combinesWith: PromoSolver.CombinesWith.make({
-          product: true,
-          order: true,
-          shipping: true,
-        }),
-        rule: Discount.fixed(money(2000n), "Promo B", "b"),
-        priority: 2,
-      },
-    ];
+      const candidates: ReadonlyArray<PromoSolver.PromotionCandidate> = [
+        {
+          id: "a",
+          label: "Promo A",
+          promotionClass: "product",
+          combinesWith: PromoSolver.CombinesWith.make({
+            product: true,
+            order: true,
+            shipping: true,
+          }),
+          rule: Discount.fixed(money(1000n), "Promo A", "a"),
+          priority: 1,
+        },
+        {
+          id: "b",
+          label: "Promo B",
+          promotionClass: "order",
+          combinesWith: PromoSolver.CombinesWith.make({
+            product: true,
+            order: true,
+            shipping: true,
+          }),
+          rule: Discount.fixed(money(2000n), "Promo B", "b"),
+          priority: 2,
+        },
+      ];
 
-    const bounded = Effect.runSync(PromoSolver.solve(state, candidates, { maxStackDepth: 1 }));
+      const bounded = yield* PromoSolver.solve(state, candidates, { maxStackDepth: 1 });
 
-    expect(bounded.appliedIds).toEqual(["b"]);
+      expect(bounded.appliedIds).toEqual(["b"]);
 
-    const failure = Effect.runSync(
-      PromoSolver.solve(state, candidates, { maxCandidates: 1 }).pipe(Effect.flip),
-    );
+      const failure = yield* PromoSolver.solve(state, candidates, { maxCandidates: 1 }).pipe(
+        Effect.flip,
+      );
 
-    expect(failure._tag).toBe("InvalidPricingStateError");
+      expect(failure._tag).toBe("InvalidPricingStateError");
 
-    const exclusiveCandidates: ReadonlyArray<PromoSolver.PromotionCandidate> = [
-      {
-        ...candidates[0],
-        id: "left",
-        exclusiveGroup: "g",
-      },
-      {
-        ...candidates[1],
-        id: "right",
-        exclusiveGroup: "g",
-      },
-    ];
+      const exclusiveCandidates: ReadonlyArray<PromoSolver.PromotionCandidate> = [
+        {
+          ...candidates[0],
+          id: "left",
+          exclusiveGroup: "g",
+        },
+        {
+          ...candidates[1],
+          id: "right",
+          exclusiveGroup: "g",
+        },
+      ];
 
-    const first = exclusiveCandidates[0];
-    const second = exclusiveCandidates[1];
+      const first = exclusiveCandidates[0];
+      const second = exclusiveCandidates[1];
 
-    expect(
-      first !== undefined && second !== undefined && PromoSolver.canCombine(first, second),
-    ).toBe(false);
+      expect(
+        first !== undefined && second !== undefined && PromoSolver.canCombine(first, second),
+      ).toBe(false);
 
-    const exclusiveResult = Effect.runSync(PromoSolver.solve(state, exclusiveCandidates));
+      const exclusiveResult = yield* PromoSolver.solve(state, exclusiveCandidates);
 
-    expect(exclusiveResult.appliedIds).toEqual(["right"]);
-  });
+      expect(exclusiveResult.appliedIds).toEqual(["right"]);
+    }),
+  );
 });

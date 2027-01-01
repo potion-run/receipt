@@ -1,11 +1,12 @@
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import assert from "node:assert/strict";
+import { describe, expect, it } from "@effect/vitest";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { describe, expect, it } from "vitest";
 import * as Model from "../../src/Model.ts";
 import { USD } from "../../src/money/currencies/USD.ts";
 import * as Format from "../../src/money/Format.ts";
@@ -167,17 +168,18 @@ const makeExternalSettlement = (): Tender.Settlement =>
     rounding: [],
   });
 
-const toJson = (document: Doc.Doc): string =>
-  Effect.runSync(Schema.encodeEffect(Schema.fromJsonString(Doc.DocSchema))(document));
+const toJson = (document: Doc.Doc) =>
+  Schema.encodeEffect(Schema.fromJsonString(Doc.DocSchema))(document);
 
-const roundTrip = (document: Doc.Doc): Doc.Doc => {
-  const json = toJson(document);
-  const decoded = Effect.runSync(Schema.decodeEffect(Schema.fromJsonString(Doc.DocSchema))(json));
+const roundTrip = (document: Doc.Doc) =>
+  Effect.gen(function* () {
+    const json = yield* toJson(document);
+    const decoded = yield* Schema.decodeEffect(Schema.fromJsonString(Doc.DocSchema))(json);
 
-  expect(decoded).toEqual(document);
+    expect(decoded).toEqual(document);
 
-  return decoded;
-};
+    return decoded;
+  });
 
 const collect = (document: Doc.Doc): ReadonlyArray<Doc.Doc> => {
   if (Predicate.isTagged(document, "Concat")) {
@@ -383,154 +385,164 @@ describe("Doc combinators", () => {
     expect(tripleBeep.count).toBe(3);
   });
 
-  it("round-trips every Doc node through Schema and JSON", () => {
-    const document = Doc.vsep([
-      Doc.empty,
-      Doc.text("raw"),
-      Doc.line("line"),
-      Doc.keyValue("label", "value"),
-      Doc.rule("="),
-      Doc.feed(2),
-      Doc.center(Doc.line("centered")),
-      Doc.bold(Doc.underline(Doc.line("styled"))),
-      Doc.barcode("123456789012", { symbology: "ean13", showText: true }),
-      Doc.qrCode("https://example.com/r/3", { size: 5, errorCorrection: "M" }),
-      Doc.rasterImage({ width: 2, height: 1, pixels: [1, 0] }),
-      Doc.cut("partial"),
-      Doc.openDrawer(1),
-      Doc.beep(2),
-    ]);
+  it.effect("round-trips every Doc node through Schema and JSON", () =>
+    Effect.gen(function* () {
+      const document = Doc.vsep([
+        Doc.empty,
+        Doc.text("raw"),
+        Doc.line("line"),
+        Doc.keyValue("label", "value"),
+        Doc.rule("="),
+        Doc.feed(2),
+        Doc.center(Doc.line("centered")),
+        Doc.bold(Doc.underline(Doc.line("styled"))),
+        Doc.barcode("123456789012", { symbology: "ean13", showText: true }),
+        Doc.qrCode("https://example.com/r/3", { size: 5, errorCorrection: "M" }),
+        Doc.rasterImage({ width: 2, height: 1, pixels: [1, 0] }),
+        Doc.cut("partial"),
+        Doc.openDrawer(1),
+        Doc.beep(2),
+      ]);
 
-    const decoded = roundTrip(document);
+      const decoded = yield* roundTrip(document);
 
-    expect(tagsOf(decoded)).toContain("RasterImage");
-    expect(tagsOf(decoded)).toContain("CashDrawerPulse");
-  });
+      expect(tagsOf(decoded)).toContain("RasterImage");
+      expect(tagsOf(decoded)).toContain("CashDrawerPulse");
+    }),
+  );
 });
 
 describe("Doc mappers", () => {
-  it("maps a receipt with settlement, header, footer, QR, cut, and drawer pulse", () => {
-    const document = Doc.fromReceipt(makeReceipt(), makeSettlement(), {
-      locale: "en-US",
-      headerLines: ["Bistro", "Table 4"],
-      footerLines: ["Thank you"],
-      qrData: "https://example.com/r/42",
-      cutMode: "partial",
-      openCashDrawer: true,
-    });
+  it.effect("maps a receipt with settlement, header, footer, QR, cut, and drawer pulse", () =>
+    Effect.gen(function* () {
+      const document = Doc.fromReceipt(makeReceipt(), makeSettlement(), {
+        locale: "en-US",
+        headerLines: ["Bistro", "Table 4"],
+        footerLines: ["Thank you"],
+        qrData: "https://example.com/r/42",
+        cutMode: "partial",
+        openCashDrawer: true,
+      });
 
-    const decoded = roundTrip(document);
-    const nodes = collect(decoded);
-    const values = textValues(decoded);
-    const tags = tagsOf(decoded);
+      const decoded = yield* roundTrip(document);
+      const nodes = collect(decoded);
+      const values = textValues(decoded);
+      const tags = tagsOf(decoded);
 
-    expect(values).toContain("Bistro");
-    expect(values).toContain("Table 4");
-    expect(values).toContain("Cheeseburger");
-    expect(values).toContain("  + Aged cheddar");
-    expect(values).toContain("Happy hour wine");
-    expect(values).toContain("Service charge");
-    expect(values).toContain("HST");
-    expect(values).toContain("Tip");
-    expect(values).toContain("Rounding");
-    expect(values).toContain("Gross");
-    expect(values).toContain("Total");
-    expect(values).toContain("Card AUTH-42");
-    expect(values).toContain("Paid");
-    expect(values).toContain("Thank you");
-    expect(tags).toContain("QrCode");
-    expect(tags).toContain("Cut");
-    expect(tags).toContain("CashDrawerPulse");
+      expect(values).toContain("Bistro");
+      expect(values).toContain("Table 4");
+      expect(values).toContain("Cheeseburger");
+      expect(values).toContain("  + Aged cheddar");
+      expect(values).toContain("Happy hour wine");
+      expect(values).toContain("Service charge");
+      expect(values).toContain("HST");
+      expect(values).toContain("Tip");
+      expect(values).toContain("Rounding");
+      expect(values).toContain("Gross");
+      expect(values).toContain("Total");
+      expect(values).toContain("Card AUTH-42");
+      expect(values).toContain("Paid");
+      expect(values).toContain("Thank you");
+      expect(tags).toContain("QrCode");
+      expect(tags).toContain("Cut");
+      expect(tags).toContain("CashDrawerPulse");
 
-    const qrNode = Array.findFirst(nodes, (node) => Predicate.isTagged(node, "QrCode"));
-    assert(Option.isSome(qrNode));
-    expect(qrNode.value.data).toBe("https://example.com/r/42");
+      const qrNode = Array.findFirst(nodes, (node) => Predicate.isTagged(node, "QrCode"));
+      assert(Option.isSome(qrNode));
+      expect(qrNode.value.data).toBe("https://example.com/r/42");
 
-    const cutNode = Array.findFirst(nodes, (node) => Predicate.isTagged(node, "Cut"));
-    assert(Option.isSome(cutNode));
-    expect(cutNode.value.mode).toBe("partial");
+      const cutNode = Array.findFirst(nodes, (node) => Predicate.isTagged(node, "Cut"));
+      assert(Option.isSome(cutNode));
+      expect(cutNode.value.mode).toBe("partial");
 
-    const drawerNode = Array.findFirst(nodes, (node) =>
-      Predicate.isTagged(node, "CashDrawerPulse"),
-    );
+      const drawerNode = Array.findFirst(nodes, (node) =>
+        Predicate.isTagged(node, "CashDrawerPulse"),
+      );
 
-    assert(Option.isSome(drawerNode));
-    expect(drawerNode.value.pin).toBe(0);
-  });
+      assert(Option.isSome(drawerNode));
+      expect(drawerNode.value.pin).toBe(0);
+    }),
+  );
 
-  it("maps a minimal receipt without optional hardware nodes", () => {
-    const document = Doc.fromReceipt(makeReceipt());
-    const decoded = roundTrip(document);
-    const tags = tagsOf(decoded);
+  it.effect("maps a minimal receipt without optional hardware nodes", () =>
+    Effect.gen(function* () {
+      const document = Doc.fromReceipt(makeReceipt());
+      const decoded = yield* roundTrip(document);
+      const tags = tagsOf(decoded);
 
-    expect(tags).not.toContain("QrCode");
-    expect(tags).not.toContain("Cut");
-    expect(tags).not.toContain("CashDrawerPulse");
-  });
+      expect(tags).not.toContain("QrCode");
+      expect(tags).not.toContain("Cut");
+      expect(tags).not.toContain("CashDrawerPulse");
+    }),
+  );
 
-  it("groups kitchen tickets by seat and course and omits prices", () => {
-    const document = Doc.fromKitchenTicket(makeReceipt(), {
-      station: "Grill",
-      orderId: "Order-42",
-      table: "4",
-      cutMode: "full",
-    });
+  it.effect("groups kitchen tickets by seat and course and omits prices", () =>
+    Effect.gen(function* () {
+      const document = Doc.fromKitchenTicket(makeReceipt(), {
+        station: "Grill",
+        orderId: "Order-42",
+        table: "4",
+        cutMode: "full",
+      });
 
-    const decoded = roundTrip(document);
-    const values = lineValues(decoded);
-    const json = toJson(decoded);
+      const decoded = yield* roundTrip(document);
+      const values = lineValues(decoded);
+      const json = yield* toJson(decoded);
 
-    expect(values).toEqual([
-      "KITCHEN TICKET - Grill",
-      "Order: Order-42",
-      "Table: 4",
-      "Seat: 1",
-      "Course: mains",
-      "2 x Cheeseburger",
-      "  + 1 x Aged cheddar",
-      "Course: drinks",
-      "1 x House red wine",
-      "Seat: 2",
-      "Course: dessert",
-      "1 x Cheesecake",
-      "Course: mains",
-      "1 x Truffle fries",
-    ]);
-    expect(tagsOf(decoded)).toContain("Cut");
-    expect(json).not.toContain("$");
-    expect(json).not.toContain("18.50");
-    expect(json).not.toContain("unitPrice");
-  });
+      expect(values).toEqual([
+        "KITCHEN TICKET - Grill",
+        "Order: Order-42",
+        "Table: 4",
+        "Seat: 1",
+        "Course: mains",
+        "2 x Cheeseburger",
+        "  + 1 x Aged cheddar",
+        "Course: drinks",
+        "1 x House red wine",
+        "Seat: 2",
+        "Course: dessert",
+        "1 x Cheesecake",
+        "Course: mains",
+        "1 x Truffle fries",
+      ]);
+      expect(tagsOf(decoded)).toContain("Cut");
+      expect(json).not.toContain("$");
+      expect(json).not.toContain("18.50");
+      expect(json).not.toContain("unitPrice");
+    }),
+  );
 
-  it("filters kitchen tickets by course", () => {
-    const document = Doc.fromKitchenTicket(makeReceipt(), {
-      courseFilter: ["mains"],
-    });
+  it.effect("filters kitchen tickets by course", () =>
+    Effect.gen(function* () {
+      const document = Doc.fromKitchenTicket(makeReceipt(), {
+        courseFilter: ["mains"],
+      });
 
-    const decoded = roundTrip(document);
-    const values = lineValues(decoded);
+      const decoded = yield* roundTrip(document);
+      const values = lineValues(decoded);
 
-    expect(values).toEqual([
-      "KITCHEN TICKET",
-      "Seat: 1",
-      "Course: mains",
-      "2 x Cheeseburger",
-      "  + 1 x Aged cheddar",
-      "Seat: 2",
-      "Course: mains",
-      "1 x Truffle fries",
-    ]);
-    expect(values).not.toContain("1 x House red wine");
-    expect(values).not.toContain("1 x Cheesecake");
-    expect(values).not.toContain("Course: dessert");
-  });
+      expect(values).toEqual([
+        "KITCHEN TICKET",
+        "Seat: 1",
+        "Course: mains",
+        "2 x Cheeseburger",
+        "  + 1 x Aged cheddar",
+        "Seat: 2",
+        "Course: mains",
+        "1 x Truffle fries",
+      ]);
+      expect(values).not.toContain("1 x House red wine");
+      expect(values).not.toContain("1 x Cheesecake");
+      expect(values).not.toContain("Course: dessert");
+    }),
+  );
 
-  it("maps a shift summary into a serializable report", () => {
-    const receipt = makeReceipt();
-    const settlement = makeSettlement();
+  it.effect("maps a shift summary into a serializable report", () =>
+    Effect.gen(function* () {
+      const receipt = makeReceipt();
+      const settlement = makeSettlement();
 
-    const summary = Effect.runSync(
-      ShiftReport.summarize(
+      const summary = yield* ShiftReport.summarize(
         ShiftReport.ShiftInput.make({
           currency: USD,
           receipts: [receipt],
@@ -544,46 +556,48 @@ describe("Doc mappers", () => {
           ],
           countedCash: makeUsd(14000n),
         }),
-      ),
-    );
+      );
 
-    const document = Doc.fromShiftReport(summary, {
-      title: "Closing Report",
-      locale: "en-US",
-      cutMode: "partial",
-    });
+      const document = Doc.fromShiftReport(summary, {
+        title: "Closing Report",
+        locale: "en-US",
+        cutMode: "partial",
+      });
 
-    const decoded = roundTrip(document);
-    const values = textValues(decoded);
-    const tags = tagsOf(decoded);
+      const decoded = yield* roundTrip(document);
+      const values = textValues(decoded);
+      const tags = tagsOf(decoded);
 
-    expect(values).toContain("Closing Report");
-    expect(values).toContain("Receipt count");
-    expect(values).toContain("1");
-    expect(values).toContain("Tax totals");
-    expect(values).toContain("tax-hst (13%)");
-    expect(values).toContain("Tender totals");
-    expect(values).toContain("Cash");
-    expect(values).toContain("Cash drawer");
-    expect(values).toContain("Opening float");
-    expect(values).toContain("Expected cash drawer");
-    expect(values).toContain("Over/short");
-    expect(values).not.toContain("Non-cash refunded");
-    expect(tags).toContain("Cut");
-  });
+      expect(values).toContain("Closing Report");
+      expect(values).toContain("Receipt count");
+      expect(values).toContain("1");
+      expect(values).toContain("Tax totals");
+      expect(values).toContain("tax-hst (13%)");
+      expect(values).toContain("Tender totals");
+      expect(values).toContain("Cash");
+      expect(values).toContain("Cash drawer");
+      expect(values).toContain("Opening float");
+      expect(values).toContain("Expected cash drawer");
+      expect(values).toContain("Over/short");
+      expect(values).not.toContain("Non-cash refunded");
+      expect(tags).toContain("Cut");
+    }),
+  );
 
-  it("renders external tender labels and references", () => {
-    const document = Doc.fromReceipt(makeReceipt(), makeExternalSettlement());
-    const decoded = roundTrip(document);
-    const values = textValues(decoded);
+  it.effect("renders external tender labels and references", () =>
+    Effect.gen(function* () {
+      const document = Doc.fromReceipt(makeReceipt(), makeExternalSettlement());
+      const decoded = yield* roundTrip(document);
+      const values = textValues(decoded);
 
-    expect(values).toContain("Lanka QR QR-42");
-    expect(values).toContain("upi");
-  });
+      expect(values).toContain("Lanka QR QR-42");
+      expect(values).toContain("upi");
+    }),
+  );
 
-  it("labels external tender kinds and non-cash refunds in shift reports", () => {
-    const summary = Effect.runSync(
-      ShiftReport.summarize(
+  it.effect("labels external tender kinds and non-cash refunds in shift reports", () =>
+    Effect.gen(function* () {
+      const summary = yield* ShiftReport.summarize(
         ShiftReport.ShiftInput.make({
           currency: USD,
           receipts: [makeReceipt()],
@@ -599,97 +613,97 @@ describe("Doc mappers", () => {
           drawerEvents: [],
           countedCash: makeUsd(0n),
         }),
-      ),
-    );
+      );
 
-    const document = Doc.fromShiftReport(summary, { locale: "en-US" });
-    const decoded = roundTrip(document);
-    const values = textValues(decoded);
+      const document = Doc.fromShiftReport(summary, { locale: "en-US" });
+      const decoded = yield* roundTrip(document);
+      const values = textValues(decoded);
 
-    expect(values).toContain("lanka-qr");
-    expect(values).toContain("upi");
-    expect(values).toContain("Non-cash refunded");
-    expect(values).toContain("$30.00");
-  });
+      expect(values).toContain("lanka-qr");
+      expect(values).toContain("upi");
+      expect(values).toContain("Non-cash refunded");
+      expect(values).toContain("$30.00");
+    }),
+  );
 
-  it("renders a refund slip and encodes cleanly across previews and encoders", () => {
-    const refund = Effect.runSync(
-      Refund.byQuantities(
+  it.effect("renders a refund slip and encodes cleanly across previews and encoders", () =>
+    Effect.gen(function* () {
+      const refund = yield* Refund.byQuantities(
         makeReceipt(),
         [
           { lineId: "line-burger", quantity: makeQuantity(1n) },
           { lineId: "line-wine", quantity: makeQuantity(1n) },
         ],
         { id: "refund-1", payoutKind: "lanka-qr" },
-      ),
-    );
+      );
 
-    const document = Doc.fromRefund(refund, makeReceipt(), {
-      title: "CREDIT NOTE",
-      locale: "en-US",
-      headerLines: ["Bistro"],
-      footerLines: ["Keep this slip"],
-      originalReceiptNumber: "R-1001",
-      reason: "Customer return",
-      cutMode: "partial",
-      openCashDrawer: true,
-    });
+      const document = Doc.fromRefund(refund, makeReceipt(), {
+        title: "CREDIT NOTE",
+        locale: "en-US",
+        headerLines: ["Bistro"],
+        footerLines: ["Keep this slip"],
+        originalReceiptNumber: "R-1001",
+        reason: "Customer return",
+        cutMode: "partial",
+        openCashDrawer: true,
+      });
 
-    const decoded = roundTrip(document);
-    const values = textValues(decoded);
-    const tags = tagsOf(decoded);
+      const decoded = yield* roundTrip(document);
+      const values = textValues(decoded);
+      const tags = tagsOf(decoded);
 
-    expect(values).toContain("Bistro");
-    expect(values).toContain("CREDIT NOTE");
-    expect(values).toContain("Original receipt");
-    expect(values).toContain("R-1001");
-    expect(values).toContain("Reason");
-    expect(values).toContain("Customer return");
-    expect(values).toContain("Cheeseburger");
-    expect(values).toContain("House red wine");
-    expect(Array.some(values, (value) => Str.includes(value, "1 each"))).toBe(true);
-    expect(values).toContain("Discounts");
-    expect(values).toContain("Tax");
-    expect(values).toContain("Total");
-    expect(values).toContain(Format.format(refund.amount, "en-US"));
-    expect(values).toContain("Payout");
-    expect(values).toContain("lanka-qr");
-    expect(values).toContain("Keep this slip");
-    expect(tags).toContain("Cut");
-    expect(tags).toContain("CashDrawerPulse");
+      expect(values).toContain("Bistro");
+      expect(values).toContain("CREDIT NOTE");
+      expect(values).toContain("Original receipt");
+      expect(values).toContain("R-1001");
+      expect(values).toContain("Reason");
+      expect(values).toContain("Customer return");
+      expect(values).toContain("Cheeseburger");
+      expect(values).toContain("House red wine");
+      expect(Array.some(values, (value) => Str.includes(value, "1 each"))).toBe(true);
+      expect(values).toContain("Discounts");
+      expect(values).toContain("Tax");
+      expect(values).toContain("Total");
+      expect(values).toContain(Format.format(refund.amount, "en-US"));
+      expect(values).toContain("Payout");
+      expect(values).toContain("lanka-qr");
+      expect(values).toContain("Keep this slip");
+      expect(tags).toContain("Cut");
+      expect(tags).toContain("CashDrawerPulse");
 
-    const escpos = Effect.runSync(EscPos.encode(decoded));
-    const starprnt = Effect.runSync(StarPrnt.encode(decoded));
-    expect(escpos.length).toBeGreaterThan(0);
-    expect(starprnt.length).toBeGreaterThan(0);
+      const escpos = yield* EscPos.encode(decoded);
+      const starprnt = yield* StarPrnt.encode(decoded);
+      expect(escpos.length).toBeGreaterThan(0);
+      expect(starprnt.length).toBeGreaterThan(0);
 
-    const text = Text.render(decoded);
-    expect(text).toContain("CREDIT NOTE");
-    expect(text).toContain("Cheeseburger");
-    expect(text).toContain("Total");
+      const text = Text.render(decoded);
+      expect(text).toContain("CREDIT NOTE");
+      expect(text).toContain("Cheeseburger");
+      expect(text).toContain("Total");
 
-    const svg = Svg.render(decoded);
-    expect(Str.startsWith(svg, "<svg ")).toBe(true);
-    expect(Str.endsWith(svg, "</svg>")).toBe(true);
-    expect(svg).toContain("CREDIT NOTE");
-    expect(svg).toContain("Cheeseburger");
-  });
+      const svg = Svg.render(decoded);
+      expect(Str.startsWith(svg, "<svg ")).toBe(true);
+      expect(Str.endsWith(svg, "</svg>")).toBe(true);
+      expect(svg).toContain("CREDIT NOTE");
+      expect(svg).toContain("Cheeseburger");
+    }),
+  );
 
-  it("defaults refund title and omits optional sections", () => {
-    const refund = Effect.runSync(
-      Refund.line(makeReceipt(), "line-cheesecake", { id: "refund-2" }),
-    );
+  it.effect("defaults refund title and omits optional sections", () =>
+    Effect.gen(function* () {
+      const refund = yield* Refund.line(makeReceipt(), "line-cheesecake", { id: "refund-2" });
 
-    const decoded = roundTrip(Doc.fromRefund(refund));
-    const values = textValues(decoded);
-    const tags = tagsOf(decoded);
+      const decoded = yield* roundTrip(Doc.fromRefund(refund));
+      const values = textValues(decoded);
+      const tags = tagsOf(decoded);
 
-    expect(values).toContain("REFUND");
-    expect(values).toContain("line-cheesecake");
-    expect(values).not.toContain("Payout");
-    expect(values).not.toContain("Original receipt");
-    expect(values).not.toContain("Reason");
-    expect(tags).not.toContain("Cut");
-    expect(tags).not.toContain("CashDrawerPulse");
-  });
+      expect(values).toContain("REFUND");
+      expect(values).toContain("line-cheesecake");
+      expect(values).not.toContain("Payout");
+      expect(values).not.toContain("Original receipt");
+      expect(values).not.toContain("Reason");
+      expect(tags).not.toContain("Cut");
+      expect(tags).not.toContain("CashDrawerPulse");
+    }),
+  );
 });

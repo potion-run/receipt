@@ -1,10 +1,10 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Diff from "../../src/Diff.ts";
 import * as Model from "../../src/Model.ts";
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary is the pinned property-testing API
@@ -297,152 +297,152 @@ const makeArbitraryReceipt = (raw: RawSnapshot): Model.ReceiptSnapshot => {
   });
 };
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-core-diff",
+describe("receipt diff", () => {
+  it.effect("reports no changes for an identical receipt", () =>
+    Effect.gen(function* () {
+      const receipt = makeReceipt(
+        [makeLine("line-1", 1000n)],
+        [makeAdjustment("adjustment-1", 100n)],
+        [makeTaxLine("tax-1", 90n)],
+        [makeFee("fee-1", 50n)],
+        1040n,
+      );
+
+      const result = yield* Diff.diff(receipt, receipt);
+
+      expect(isEmptyDiff(result)).toBe(true);
+      expect(result.grandTotalDelta.amount).toBe(0n);
+      expect(result.grandTotalDelta.scale).toBe(2);
     }),
   );
 
-  expect(result._tag).toBe("Passed");
-};
+  it.effect("classifies added, removed, changed, and unchanged lines", () =>
+    Effect.gen(function* () {
+      const before = makeReceipt(
+        [makeLine("line-1", 1000n), makeLine("line-2", 2000n), makeLine("line-3", 3000n)],
+        [],
+        [],
+        [],
+        6000n,
+      );
 
-describe("receipt diff", () => {
-  it("reports no changes for an identical receipt", () => {
-    const receipt = makeReceipt(
-      [makeLine("line-1", 1000n)],
-      [makeAdjustment("adjustment-1", 100n)],
-      [makeTaxLine("tax-1", 90n)],
-      [makeFee("fee-1", 50n)],
-      1040n,
-    );
+      const after = makeReceipt(
+        [makeLine("line-1", 1200n), makeLine("line-3", 3000n), makeLine("line-4", 4000n)],
+        [],
+        [],
+        [],
+        8200n,
+      );
 
-    const result = Effect.runSync(Diff.diff(receipt, receipt));
+      const result = yield* Diff.diff(before, after);
 
-    expect(isEmptyDiff(result)).toBe(true);
-    expect(result.grandTotalDelta.amount).toBe(0n);
-    expect(result.grandTotalDelta.scale).toBe(2);
-  });
+      expect(Array.map(result.addedLines, (line) => line.id)).toEqual(["line-4"]);
+      expect(Array.map(result.removedLines, (line) => line.id)).toEqual(["line-2"]);
+      expect(result.changedLines.length).toBe(1);
+      expect(result.changedLines[0]?.before.id).toBe("line-1");
+      expect(result.changedLines[0]?.before.unitPrice.amount).toBe(1000n);
+      expect(result.changedLines[0]?.after.unitPrice.amount).toBe(1200n);
+      expect(result.grandTotalDelta.amount).toBe(2200n);
+    }),
+  );
 
-  it("classifies added, removed, changed, and unchanged lines", () => {
-    const before = makeReceipt(
-      [makeLine("line-1", 1000n), makeLine("line-2", 2000n), makeLine("line-3", 3000n)],
-      [],
-      [],
-      [],
-      6000n,
-    );
+  it.effect("classifies adjustments, tax lines, and fees", () =>
+    Effect.gen(function* () {
+      const before = makeReceipt(
+        [],
+        [makeAdjustment("adjustment-1", 100n), makeAdjustment("adjustment-2", 200n)],
+        [makeTaxLine("tax-1", 90n), makeTaxLine("tax-2", 180n)],
+        [makeFee("fee-1", 50n), makeFee("fee-2", 75n)],
+        1200n,
+      );
 
-    const after = makeReceipt(
-      [makeLine("line-1", 1200n), makeLine("line-3", 3000n), makeLine("line-4", 4000n)],
-      [],
-      [],
-      [],
-      8200n,
-    );
+      const after = makeReceipt(
+        [],
+        [makeAdjustment("adjustment-1", 150n), makeAdjustment("adjustment-3", 300n)],
+        [makeTaxLine("tax-1", 95n), makeTaxLine("tax-3", 200n)],
+        [makeFee("fee-1", 60n), makeFee("fee-3", 80n)],
+        1400n,
+      );
 
-    const result = Effect.runSync(Diff.diff(before, after));
+      const result = yield* Diff.diff(before, after);
 
-    expect(Array.map(result.addedLines, (line) => line.id)).toEqual(["line-4"]);
-    expect(Array.map(result.removedLines, (line) => line.id)).toEqual(["line-2"]);
-    expect(result.changedLines.length).toBe(1);
-    expect(result.changedLines[0]?.before.id).toBe("line-1");
-    expect(result.changedLines[0]?.before.unitPrice.amount).toBe(1000n);
-    expect(result.changedLines[0]?.after.unitPrice.amount).toBe(1200n);
-    expect(result.grandTotalDelta.amount).toBe(2200n);
-  });
+      expect(Array.map(result.addedAdjustments, (item) => item.id)).toEqual(["adjustment-3"]);
+      expect(Array.map(result.removedAdjustments, (item) => item.id)).toEqual(["adjustment-2"]);
+      expect(result.changedAdjustments.length).toBe(1);
+      expect(result.changedAdjustments[0]?.before.amount.amount).toBe(100n);
+      expect(result.changedAdjustments[0]?.after.amount.amount).toBe(150n);
 
-  it("classifies adjustments, tax lines, and fees", () => {
-    const before = makeReceipt(
-      [],
-      [makeAdjustment("adjustment-1", 100n), makeAdjustment("adjustment-2", 200n)],
-      [makeTaxLine("tax-1", 90n), makeTaxLine("tax-2", 180n)],
-      [makeFee("fee-1", 50n), makeFee("fee-2", 75n)],
-      1200n,
-    );
+      expect(Array.map(result.addedTaxLines, (item) => item.id)).toEqual(["tax-3"]);
+      expect(Array.map(result.removedTaxLines, (item) => item.id)).toEqual(["tax-2"]);
+      expect(result.changedTaxLines.length).toBe(1);
+      expect(result.changedTaxLines[0]?.before.amount.amount).toBe(90n);
+      expect(result.changedTaxLines[0]?.after.amount.amount).toBe(95n);
 
-    const after = makeReceipt(
-      [],
-      [makeAdjustment("adjustment-1", 150n), makeAdjustment("adjustment-3", 300n)],
-      [makeTaxLine("tax-1", 95n), makeTaxLine("tax-3", 200n)],
-      [makeFee("fee-1", 60n), makeFee("fee-3", 80n)],
-      1400n,
-    );
+      expect(Array.map(result.addedFees, (item) => item.id)).toEqual(["fee-3"]);
+      expect(Array.map(result.removedFees, (item) => item.id)).toEqual(["fee-2"]);
+      expect(result.changedFees.length).toBe(1);
+      expect(result.changedFees[0]?.before.amount.amount).toBe(50n);
+      expect(result.changedFees[0]?.after.amount.amount).toBe(60n);
+      expect(result.grandTotalDelta.amount).toBe(200n);
+    }),
+  );
 
-    const result = Effect.runSync(Diff.diff(before, after));
+  it.effect("computes signed grand total deltas for increases and decreases", () =>
+    Effect.gen(function* () {
+      const before = makeReceipt([], [], [], [], 1000n);
+      const after = makeReceipt([], [], [], [], 1250n);
 
-    expect(Array.map(result.addedAdjustments, (item) => item.id)).toEqual(["adjustment-3"]);
-    expect(Array.map(result.removedAdjustments, (item) => item.id)).toEqual(["adjustment-2"]);
-    expect(result.changedAdjustments.length).toBe(1);
-    expect(result.changedAdjustments[0]?.before.amount.amount).toBe(100n);
-    expect(result.changedAdjustments[0]?.after.amount.amount).toBe(150n);
+      const increase = yield* Diff.diff(before, after);
+      const decrease = yield* Diff.diff(after, before);
 
-    expect(Array.map(result.addedTaxLines, (item) => item.id)).toEqual(["tax-3"]);
-    expect(Array.map(result.removedTaxLines, (item) => item.id)).toEqual(["tax-2"]);
-    expect(result.changedTaxLines.length).toBe(1);
-    expect(result.changedTaxLines[0]?.before.amount.amount).toBe(90n);
-    expect(result.changedTaxLines[0]?.after.amount.amount).toBe(95n);
+      expect(increase.grandTotalDelta.amount).toBe(250n);
+      expect(decrease.grandTotalDelta.amount).toBe(-250n);
+    }),
+  );
 
-    expect(Array.map(result.addedFees, (item) => item.id)).toEqual(["fee-3"]);
-    expect(Array.map(result.removedFees, (item) => item.id)).toEqual(["fee-2"]);
-    expect(result.changedFees.length).toBe(1);
-    expect(result.changedFees[0]?.before.amount.amount).toBe(50n);
-    expect(result.changedFees[0]?.after.amount.amount).toBe(60n);
-    expect(result.grandTotalDelta.amount).toBe(200n);
-  });
+  it.effect("fails when receipts use different currencies", () =>
+    Effect.gen(function* () {
+      const before = makeReceipt([], [], [], [], 1000n, USD);
+      const after = makeReceipt([], [], [], [], 1000n, EUR);
 
-  it("computes signed grand total deltas for increases and decreases", () => {
-    const before = makeReceipt([], [], [], [], 1000n);
-    const after = makeReceipt([], [], [], [], 1250n);
+      const error = yield* Diff.diff(before, after).pipe(Effect.flip);
 
-    const increase = Effect.runSync(Diff.diff(before, after));
-    const decrease = Effect.runSync(Diff.diff(after, before));
+      expect(Predicate.isTagged(error, "CurrencyMismatchError")).toBe(true);
+    }),
+  );
 
-    expect(increase.grandTotalDelta.amount).toBe(250n);
-    expect(decrease.grandTotalDelta.amount).toBe(-250n);
-  });
+  it.effect("round-trips ReceiptDiff through Schema", () =>
+    Effect.gen(function* () {
+      const before = makeReceipt(
+        [makeLine("line-1", 1000n), makeLine("line-2", 500n)],
+        [makeAdjustment("adjustment-1", 100n)],
+        [makeTaxLine("tax-1", 90n)],
+        [makeFee("fee-1", 50n)],
+        1540n,
+      );
 
-  it("fails when receipts use different currencies", () => {
-    const before = makeReceipt([], [], [], [], 1000n, USD);
-    const after = makeReceipt([], [], [], [], 1000n, EUR);
+      const after = makeReceipt(
+        [makeLine("line-1", 1200n), makeLine("line-3", 700n)],
+        [makeAdjustment("adjustment-1", 150n), makeAdjustment("adjustment-2", 25n)],
+        [makeTaxLine("tax-1", 95n)],
+        [makeFee("fee-1", 60n), makeFee("fee-2", 10n)],
+        1890n,
+      );
 
-    const error = Effect.runSync(Diff.diff(before, after).pipe(Effect.flip));
+      const result = yield* Diff.diff(before, after);
+      const encoded = yield* Schema.encodeEffect(Diff.ReceiptDiff)(result);
+      const decoded = yield* Schema.decodeEffect(Diff.ReceiptDiff)(encoded);
 
-    expect(Predicate.isTagged(error, "CurrencyMismatchError")).toBe(true);
-  });
-
-  it("round-trips ReceiptDiff through Schema", () => {
-    const before = makeReceipt(
-      [makeLine("line-1", 1000n), makeLine("line-2", 500n)],
-      [makeAdjustment("adjustment-1", 100n)],
-      [makeTaxLine("tax-1", 90n)],
-      [makeFee("fee-1", 50n)],
-      1540n,
-    );
-
-    const after = makeReceipt(
-      [makeLine("line-1", 1200n), makeLine("line-3", 700n)],
-      [makeAdjustment("adjustment-1", 150n), makeAdjustment("adjustment-2", 25n)],
-      [makeTaxLine("tax-1", 95n)],
-      [makeFee("fee-1", 60n), makeFee("fee-2", 10n)],
-      1890n,
-    );
-
-    const result = Effect.runSync(Diff.diff(before, after));
-    const encoded = Effect.runSync(Schema.encodeEffect(Diff.ReceiptDiff)(result));
-    const decoded = Effect.runSync(Schema.decodeEffect(Diff.ReceiptDiff)(encoded));
-
-    expect(Equal.equals(decoded, result)).toBe(true);
-  });
+      expect(Equal.equals(decoded, result)).toBe(true);
+    }),
+  );
 });
 
 describe("receipt diff property invariants", () => {
-  it("has empty change lists and zero delta for identical receipts", () => {
-    runProperty(rawSnapshotArb, (raw) => {
+  it.effect.prop(
+    "has empty change lists and zero delta for identical receipts",
+    { raw: rawSnapshotArb },
+    ({ raw }) => {
       const receipt = makeArbitraryReceipt(raw);
 
       return Effect.gen(function* () {
@@ -450,11 +450,14 @@ describe("receipt diff property invariants", () => {
 
         return isEmptyDiff(result) && result.grandTotalDelta.amount === 0n;
       });
-    });
-  });
+    },
+    { arbitrary: { runs: 40, seed: "recipt-core-diff" } },
+  );
 
-  it("conserves grand totals with the reported delta", () => {
-    runProperty(Arbitrary.all([rawSnapshotArb, rawSnapshotArb]), ([beforeRaw, afterRaw]) => {
+  it.effect.prop(
+    "conserves grand totals with the reported delta",
+    { value: Arbitrary.all([rawSnapshotArb, rawSnapshotArb]) },
+    ({ value: [beforeRaw, afterRaw] }) => {
       const before = makeArbitraryReceipt(beforeRaw);
       const after = makeArbitraryReceipt(afterRaw);
 
@@ -464,6 +467,7 @@ describe("receipt diff property invariants", () => {
 
         return Money.equal(reconstructed, after.totals.grandTotal);
       });
-    });
-  });
+    },
+    { arbitrary: { runs: 40, seed: "recipt-core-diff" } },
+  );
 });

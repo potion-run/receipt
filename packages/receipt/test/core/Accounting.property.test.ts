@@ -1,10 +1,10 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { describe, expect, it } from "vitest";
 import * as Accounting from "../../src/Accounting.ts";
 import * as CashRounding from "../../src/CashRounding.ts";
 import type { PricingError } from "../../src/Error.ts";
@@ -410,50 +410,37 @@ const refundAccountFor = (payoutKind: string): string => {
   );
 };
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-accounting",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
-
 describe("Accounting journal mappings", () => {
-  it("maps revenue, contra-discount, tax, fees, tips, and cash/card/gift tenders", () => {
-    const receipt = Effect.runSync(buildReceipt(mixedReceiptRaw));
+  it.effect("maps revenue, contra-discount, tax, fees, tips, and cash/card/gift tenders", () =>
+    Effect.gen(function* () {
+      const receipt = yield* buildReceipt(mixedReceiptRaw);
 
-    const settlement = Effect.runSync(
-      Tender.settle(receipt, [
+      const settlement = yield* Tender.settle(receipt, [
         Tender.Card.make({ id: "card-1", amount: makeMoney(300n) }),
         Tender.GiftCard.make({ id: "gift-1", amount: makeMoney(300n) }),
         Tender.Cash.make({ id: "cash-1", amount: makeMoney(500n) }),
-      ]),
-    );
+      ]);
 
-    const entries = Effect.runSync(Accounting.toJournalEntries(receipt, settlement, accounts));
+      const entries = yield* Accounting.toJournalEntries(receipt, settlement, accounts);
 
-    expect(sideAmount(entries, accounts.revenue, "credit")).toBe(1000n);
-    expect(sideAmount(entries, accounts.contraDiscount, "debit")).toBe(100n);
-    expect(sideAmount(entries, accounts.taxPayable, "credit")).toBe(90n);
-    expect(sideAmount(entries, accounts.fees, "credit")).toBe(50n);
-    expect(sideAmount(entries, accounts.tipsPayable, "credit")).toBe(25n);
-    expect(sideAmount(entries, accounts.cardReceivable, "debit")).toBe(300n);
-    expect(sideAmount(entries, accounts.giftCardLiability, "debit")).toBe(300n);
-    expect(sideAmount(entries, accounts.cash, "debit")).toBe(500n);
-    expect(sideAmount(entries, accounts.cash, "credit")).toBe(35n);
-    expect(sideAmount(entries, accounts.roundingVariance, "credit")).toBe(0n);
-    expect(Effect.runSync(balanced(entries))).toBe(true);
-  });
+      expect(sideAmount(entries, accounts.revenue, "credit")).toBe(1000n);
+      expect(sideAmount(entries, accounts.contraDiscount, "debit")).toBe(100n);
+      expect(sideAmount(entries, accounts.taxPayable, "credit")).toBe(90n);
+      expect(sideAmount(entries, accounts.fees, "credit")).toBe(50n);
+      expect(sideAmount(entries, accounts.tipsPayable, "credit")).toBe(25n);
+      expect(sideAmount(entries, accounts.cardReceivable, "debit")).toBe(300n);
+      expect(sideAmount(entries, accounts.giftCardLiability, "debit")).toBe(300n);
+      expect(sideAmount(entries, accounts.cash, "debit")).toBe(500n);
+      expect(sideAmount(entries, accounts.cash, "credit")).toBe(35n);
+      expect(sideAmount(entries, accounts.roundingVariance, "credit")).toBe(0n);
+      const balancedResult1 = yield* balanced(entries);
+      expect(balancedResult1).toBe(true);
+    }),
+  );
 
-  it("separates included tax from revenue and credits tax payable", () => {
-    const receipt = Effect.runSync(
-      buildReceipt({
+  it.effect("separates included tax from revenue and credits tax payable", () =>
+    Effect.gen(function* () {
+      const receipt = yield* buildReceipt({
         lines: [{ unitPrice: 1190n, quantity: 1 }],
         discount: 0n,
         fee: 0n,
@@ -461,103 +448,106 @@ describe("Accounting journal mappings", () => {
         tip: 0n,
         rounding: 0n,
         includedTax: true,
-      }),
-    );
+      });
 
-    const settlement = Effect.runSync(
-      Tender.settle(receipt, [Tender.Card.make({ id: "card-1", amount: makeMoney(1190n) })]),
-    );
+      const settlement = yield* Tender.settle(receipt, [
+        Tender.Card.make({ id: "card-1", amount: makeMoney(1190n) }),
+      ]);
 
-    const entries = Effect.runSync(Accounting.toJournalEntries(receipt, settlement, accounts));
+      const entries = yield* Accounting.toJournalEntries(receipt, settlement, accounts);
 
-    expect(sideAmount(entries, accounts.revenue, "credit")).toBe(1000n);
-    expect(sideAmount(entries, accounts.taxPayable, "credit")).toBe(190n);
-    expect(sideAmount(entries, accounts.cardReceivable, "debit")).toBe(1190n);
-    expect(Effect.runSync(balanced(entries))).toBe(true);
-  });
+      expect(sideAmount(entries, accounts.revenue, "credit")).toBe(1000n);
+      expect(sideAmount(entries, accounts.taxPayable, "credit")).toBe(190n);
+      expect(sideAmount(entries, accounts.cardReceivable, "debit")).toBe(1190n);
+      const balancedResult2 = yield* balanced(entries);
+      expect(balancedResult2).toBe(true);
+    }),
+  );
 
-  it("reverses included tax per line on mixed-rate partial line refunds", () => {
-    const table = Tax.table(
-      [
-        Tax.category("standard", [Tax.inclusiveRate("vat-standard", "VAT", 0.2)]),
-        Tax.category("reduced", [Tax.inclusiveRate("vat-reduced", "VAT", 0.05)]),
-      ],
-      "standard",
-    );
+  it.effect("reverses included tax per line on mixed-rate partial line refunds", () =>
+    Effect.gen(function* () {
+      const table = Tax.table(
+        [
+          Tax.category("standard", [Tax.inclusiveRate("vat-standard", "VAT", 0.2)]),
+          Tax.category("reduced", [Tax.inclusiveRate("vat-reduced", "VAT", 0.05)]),
+        ],
+        "standard",
+      );
 
-    const lines: ReadonlyArray<Model.LineItem> = [
-      Model.LineItem.make({
-        id: "line-1",
-        name: "Standard",
-        quantity: Count.each(1),
-        unitPrice: makeMoney(12000n),
-        modifiers: [],
-        taxCategory: "standard",
-      }),
-      Model.LineItem.make({
-        id: "line-2",
-        name: "Reduced",
-        quantity: Count.each(1),
-        unitPrice: makeMoney(10500n),
-        modifiers: [],
-        taxCategory: "reduced",
-      }),
-    ];
+      const lines: ReadonlyArray<Model.LineItem> = [
+        Model.LineItem.make({
+          id: "line-1",
+          name: "Standard",
+          quantity: Count.each(1),
+          unitPrice: makeMoney(12000n),
+          modifiers: [],
+          taxCategory: "standard",
+        }),
+        Model.LineItem.make({
+          id: "line-2",
+          name: "Reduced",
+          quantity: Count.each(1),
+          unitPrice: makeMoney(10500n),
+          modifiers: [],
+          taxCategory: "reduced",
+        }),
+      ];
 
-    const state = Model.PricingState.make({
-      currency: USD,
-      lines,
-      adjustments: [],
-      taxLines: [],
-      fees: [],
-      tips: [],
-      rounding: [],
-    });
+      const state = Model.PricingState.make({
+        currency: USD,
+        lines,
+        adjustments: [],
+        taxLines: [],
+        fees: [],
+        tips: [],
+        rounding: [],
+      });
 
-    const taxed = Effect.runSync(Pipeline.evaluate(Tax.rule(table), state));
-    const totals = Effect.runSync(Ledger.totals(taxed));
+      const taxed = yield* Pipeline.evaluate(Tax.rule(table), state);
+      const totals = yield* Ledger.totals(taxed);
 
-    const receipt = Model.ReceiptSnapshot.make({
-      currency: USD,
-      lines: taxed.lines,
-      adjustments: taxed.adjustments,
-      taxLines: taxed.taxLines,
-      fees: taxed.fees,
-      tips: taxed.tips,
-      rounding: taxed.rounding,
-      totals,
-    });
+      const receipt = Model.ReceiptSnapshot.make({
+        currency: USD,
+        lines: taxed.lines,
+        adjustments: taxed.adjustments,
+        taxLines: taxed.taxLines,
+        fees: taxed.fees,
+        tips: taxed.tips,
+        rounding: taxed.rounding,
+        totals,
+      });
 
-    expect(Array.map(taxed.taxLines, (taxLine) => [taxLine.id, taxLine.amount.amount])).toEqual([
-      ["line-1:vat-standard", 2000n],
-      ["line-2:vat-reduced", 500n],
-    ]);
+      expect(Array.map(taxed.taxLines, (taxLine) => [taxLine.id, taxLine.amount.amount])).toEqual([
+        ["line-1:vat-standard", 2000n],
+        ["line-2:vat-reduced", 500n],
+      ]);
 
-    const settlement = Effect.runSync(
-      Tender.settle(receipt, [Tender.Card.make({ id: "card-1", amount: makeMoney(22500n) })]),
-    );
+      const settlement = yield* Tender.settle(receipt, [
+        Tender.Card.make({ id: "card-1", amount: makeMoney(22500n) }),
+      ]);
 
-    const refund = Effect.runSync(Refund.line(receipt, "line-2"));
+      const refund = yield* Refund.line(receipt, "line-2");
 
-    const entries = Effect.runSync(
-      Accounting.toJournalEntries(receipt, settlement, accounts, { refund }),
-    );
+      const entries = yield* Accounting.toJournalEntries(receipt, settlement, accounts, { refund });
 
-    const refundEntries = Array.filter(
-      entries,
-      (entry) => entry.reference === `refund:${refund.id}`,
-    );
+      const refundEntries = Array.filter(
+        entries,
+        (entry) => entry.reference === `refund:${refund.id}`,
+      );
 
-    expect(sideAmount(refundEntries, accounts.refunds, "debit")).toBe(10000n);
-    expect(sideAmount(refundEntries, accounts.taxPayable, "debit")).toBe(500n);
-    expect(sideAmount(refundEntries, accounts.cash, "credit")).toBe(10500n);
-    expect(Effect.runSync(balanced(refundEntries))).toBe(true);
-    expect(Effect.runSync(balanced(entries))).toBe(true);
-  });
+      expect(sideAmount(refundEntries, accounts.refunds, "debit")).toBe(10000n);
+      expect(sideAmount(refundEntries, accounts.taxPayable, "debit")).toBe(500n);
+      expect(sideAmount(refundEntries, accounts.cash, "credit")).toBe(10500n);
+      const balancedResult3 = yield* balanced(refundEntries);
+      expect(balancedResult3).toBe(true);
+      const balancedResult4 = yield* balanced(entries);
+      expect(balancedResult4).toBe(true);
+    }),
+  );
 
-  it("maps cash rounding variance and negative receipt rounding", () => {
-    const cashReceipt = Effect.runSync(
-      buildReceipt(
+  it.effect("maps cash rounding variance and negative receipt rounding", () =>
+    Effect.gen(function* () {
+      const cashReceipt = yield* buildReceipt(
         {
           lines: [{ unitPrice: 1233n, quantity: 1 }],
           discount: 0n,
@@ -568,29 +558,24 @@ describe("Accounting journal mappings", () => {
           includedTax: false,
         },
         CAD,
-      ),
-    );
+      );
 
-    const settlement = Effect.runSync(
-      Tender.settle(
+      const settlement = yield* Tender.settle(
         cashReceipt,
         [Tender.Cash.make({ id: "cash-1", amount: makeMoney(2000n, CAD) })],
         { rounding: [CashRounding.rule("cash", makeMoney(5n, CAD))] },
-      ),
-    );
+      );
 
-    const cashEntries = Effect.runSync(
-      Accounting.toJournalEntries(cashReceipt, settlement, accounts),
-    );
+      const cashEntries = yield* Accounting.toJournalEntries(cashReceipt, settlement, accounts);
 
-    expect(sideAmount(cashEntries, accounts.revenue, "credit")).toBe(1233n);
-    expect(sideAmount(cashEntries, accounts.roundingVariance, "credit")).toBe(2n);
-    expect(sideAmount(cashEntries, accounts.cash, "debit")).toBe(2000n);
-    expect(sideAmount(cashEntries, accounts.cash, "credit")).toBe(765n);
-    expect(Effect.runSync(balanced(cashEntries, CAD))).toBe(true);
+      expect(sideAmount(cashEntries, accounts.revenue, "credit")).toBe(1233n);
+      expect(sideAmount(cashEntries, accounts.roundingVariance, "credit")).toBe(2n);
+      expect(sideAmount(cashEntries, accounts.cash, "debit")).toBe(2000n);
+      expect(sideAmount(cashEntries, accounts.cash, "credit")).toBe(765n);
+      const balancedResult5 = yield* balanced(cashEntries, CAD);
+      expect(balancedResult5).toBe(true);
 
-    const roundedReceipt = Effect.runSync(
-      buildReceipt({
+      const roundedReceipt = yield* buildReceipt({
         lines: [{ unitPrice: 1000n, quantity: 1 }],
         discount: 0n,
         fee: 0n,
@@ -598,223 +583,245 @@ describe("Accounting journal mappings", () => {
         tip: 0n,
         rounding: -11n,
         includedTax: false,
-      }),
-    );
+      });
 
-    const roundedSettlement = Effect.runSync(
-      Tender.settle(roundedReceipt, [Tender.Card.make({ id: "card-1", amount: makeMoney(989n) })]),
-    );
+      const roundedSettlement = yield* Tender.settle(roundedReceipt, [
+        Tender.Card.make({ id: "card-1", amount: makeMoney(989n) }),
+      ]);
 
-    const roundedEntries = Effect.runSync(
-      Accounting.toJournalEntries(roundedReceipt, roundedSettlement, accounts),
-    );
-
-    expect(sideAmount(roundedEntries, accounts.roundingVariance, "debit")).toBe(11n);
-    expect(Effect.runSync(balanced(roundedEntries))).toBe(true);
-  });
-
-  it("reverses sale accounts through refunds on partial refunds", () => {
-    const receipt = Effect.runSync(buildReceipt(mixedReceiptRaw));
-
-    const settlement = Effect.runSync(
-      Tender.settle(receipt, [Tender.Card.make({ id: "card-1", amount: makeMoney(1065n) })]),
-    );
-
-    const refund = Effect.runSync(Refund.partial(receipt, makeMoney(500n)));
-
-    const entries = Effect.runSync(
-      Accounting.toJournalEntries(receipt, settlement, accounts, { refund }),
-    );
-
-    const refundEntries = Array.filter(
-      entries,
-      (entry) => entry.reference === `refund:${refund.id}`,
-    );
-
-    expect(sideAmount(refundEntries, accounts.refunds, "debit")).toBe(
-      refundFieldTotal(refund, "gross"),
-    );
-    expect(sideAmount(refundEntries, accounts.contraDiscount, "credit")).toBe(
-      refundFieldTotal(refund, "discounts"),
-    );
-    expect(sideAmount(refundEntries, accounts.taxPayable, "debit")).toBe(
-      refundFieldTotal(refund, "tax"),
-    );
-    expect(sideAmount(refundEntries, accounts.fees, "debit")).toBe(
-      refundFieldTotal(refund, "fees"),
-    );
-    expect(sideAmount(refundEntries, accounts.tipsPayable, "debit")).toBe(
-      refundFieldTotal(refund, "tip"),
-    );
-    expect(sideAmount(refundEntries, accounts.cash, "credit")).toBe(refund.amount.amount);
-    expect(Effect.runSync(balanced(refundEntries))).toBe(true);
-    expect(Effect.runSync(balanced(entries))).toBe(true);
-  });
-
-  it("routes external tenders through external accounts without touching loyalty liability", () => {
-    const receipt = Effect.runSync(buildReceipt(mixedReceiptRaw));
-
-    const settlement = Effect.runSync(
-      Tender.settle(receipt, [
-        Tender.Cash.make({ id: "cash-1", amount: makeMoney(100n) }),
-        Tender.External.make({ id: "external-upi", method: "upi", amount: makeMoney(200n) }),
-        Tender.External.make({ id: "external-pix", method: "pix", amount: makeMoney(300n) }),
-      ]),
-    );
-
-    const configured: Accounting.AccountMap = {
-      ...accounts,
-      externalReceivable: "1400-external-receivable",
-      externalAccounts: { pix: "1410-pix-clearing" },
-    };
-
-    const entries = Effect.runSync(Accounting.toJournalEntries(receipt, settlement, configured));
-
-    expect(sideAmount(entries, "1410-pix-clearing", "debit")).toBe(300n);
-    expect(sideAmount(entries, "1400-external-receivable", "debit")).toBe(200n);
-    expect(sideAmount(entries, accounts.cardReceivable, "debit")).toBe(0n);
-    expect(sideAmount(entries, "2600-loyalty-points-liability", "debit")).toBe(0n);
-    expect(Effect.runSync(balanced(entries))).toBe(true);
-
-    const receivableFallback: Accounting.AccountMap = {
-      ...accounts,
-      externalReceivable: "1400-external-receivable",
-    };
-
-    const fallbackEntries = Effect.runSync(
-      Accounting.toJournalEntries(receipt, settlement, receivableFallback),
-    );
-
-    expect(sideAmount(fallbackEntries, "1400-external-receivable", "debit")).toBe(500n);
-    expect(sideAmount(fallbackEntries, accounts.cardReceivable, "debit")).toBe(0n);
-    expect(Effect.runSync(balanced(fallbackEntries))).toBe(true);
-
-    const cardEntries = Effect.runSync(Accounting.toJournalEntries(receipt, settlement, accounts));
-
-    expect(sideAmount(cardEntries, accounts.cardReceivable, "debit")).toBe(500n);
-    expect(sideAmount(cardEntries, "2600-loyalty-points-liability", "debit")).toBe(0n);
-    expect(Effect.runSync(balanced(cardEntries))).toBe(true);
-  });
-
-  it("resolves refund payout accounts from payoutKind unless overridden", () => {
-    const receipt = Effect.runSync(buildReceipt(mixedReceiptRaw));
-
-    const settlement = Effect.runSync(
-      Tender.settle(receipt, [Tender.Card.make({ id: "card-1", amount: makeMoney(1065n) })]),
-    );
-
-    const payoutAccounts: Accounting.AccountMap = {
-      ...accounts,
-      externalReceivable: "1400-external-receivable",
-      externalAccounts: { "lanka-qr": "1420-qr-clearing" },
-    };
-
-    const makePayoutRefund = (payoutKind: string): Refund.Refund =>
-      payoutKind === "legacy"
-        ? Effect.runSync(Refund.partial(receipt, makeMoney(500n)))
-        : Effect.runSync(Refund.partial(receipt, makeMoney(500n), { payoutKind }));
-
-    const cases: ReadonlyArray<readonly [string, string]> = [
-      ["legacy", accounts.cash],
-      ["cash", accounts.cash],
-      ["card", accounts.cardReceivable],
-      ["gift-card", accounts.giftCardLiability],
-      ["store-credit", accounts.storeCreditLiability ?? accounts.giftCardLiability],
-      ["loyalty-points", accounts.loyaltyLiability ?? accounts.giftCardLiability],
-      ["lanka-qr", "1420-qr-clearing"],
-      ["bank-transfer", "1400-external-receivable"],
-    ];
-
-    for (const [payoutKind, expectedAccount] of cases) {
-      const refund = makePayoutRefund(payoutKind);
-
-      const entries = Effect.runSync(
-        Accounting.toJournalEntries(receipt, settlement, payoutAccounts, { refund }),
+      const roundedEntries = yield* Accounting.toJournalEntries(
+        roundedReceipt,
+        roundedSettlement,
+        accounts,
       );
+
+      expect(sideAmount(roundedEntries, accounts.roundingVariance, "debit")).toBe(11n);
+      const balancedResult6 = yield* balanced(roundedEntries);
+      expect(balancedResult6).toBe(true);
+    }),
+  );
+
+  it.effect("reverses sale accounts through refunds on partial refunds", () =>
+    Effect.gen(function* () {
+      const receipt = yield* buildReceipt(mixedReceiptRaw);
+
+      const settlement = yield* Tender.settle(receipt, [
+        Tender.Card.make({ id: "card-1", amount: makeMoney(1065n) }),
+      ]);
+
+      const refund = yield* Refund.partial(receipt, makeMoney(500n));
+
+      const entries = yield* Accounting.toJournalEntries(receipt, settlement, accounts, { refund });
 
       const refundEntries = Array.filter(
         entries,
         (entry) => entry.reference === `refund:${refund.id}`,
       );
 
-      const tenderEntries = Array.filter(refundEntries, (entry) =>
+      expect(sideAmount(refundEntries, accounts.refunds, "debit")).toBe(
+        refundFieldTotal(refund, "gross"),
+      );
+      expect(sideAmount(refundEntries, accounts.contraDiscount, "credit")).toBe(
+        refundFieldTotal(refund, "discounts"),
+      );
+      expect(sideAmount(refundEntries, accounts.taxPayable, "debit")).toBe(
+        refundFieldTotal(refund, "tax"),
+      );
+      expect(sideAmount(refundEntries, accounts.fees, "debit")).toBe(
+        refundFieldTotal(refund, "fees"),
+      );
+      expect(sideAmount(refundEntries, accounts.tipsPayable, "debit")).toBe(
+        refundFieldTotal(refund, "tip"),
+      );
+      expect(sideAmount(refundEntries, accounts.cash, "credit")).toBe(refund.amount.amount);
+      const balancedResult7 = yield* balanced(refundEntries);
+      expect(balancedResult7).toBe(true);
+      const balancedResult8 = yield* balanced(entries);
+      expect(balancedResult8).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "routes external tenders through external accounts without touching loyalty liability",
+    () =>
+      Effect.gen(function* () {
+        const receipt = yield* buildReceipt(mixedReceiptRaw);
+
+        const settlement = yield* Tender.settle(receipt, [
+          Tender.Cash.make({ id: "cash-1", amount: makeMoney(100n) }),
+          Tender.External.make({ id: "external-upi", method: "upi", amount: makeMoney(200n) }),
+          Tender.External.make({ id: "external-pix", method: "pix", amount: makeMoney(300n) }),
+        ]);
+
+        const configured: Accounting.AccountMap = {
+          ...accounts,
+          externalReceivable: "1400-external-receivable",
+          externalAccounts: { pix: "1410-pix-clearing" },
+        };
+
+        const entries = yield* Accounting.toJournalEntries(receipt, settlement, configured);
+
+        expect(sideAmount(entries, "1410-pix-clearing", "debit")).toBe(300n);
+        expect(sideAmount(entries, "1400-external-receivable", "debit")).toBe(200n);
+        expect(sideAmount(entries, accounts.cardReceivable, "debit")).toBe(0n);
+        expect(sideAmount(entries, "2600-loyalty-points-liability", "debit")).toBe(0n);
+        const balancedResult9 = yield* balanced(entries);
+        expect(balancedResult9).toBe(true);
+
+        const receivableFallback: Accounting.AccountMap = {
+          ...accounts,
+          externalReceivable: "1400-external-receivable",
+        };
+
+        const fallbackEntries = yield* Accounting.toJournalEntries(
+          receipt,
+          settlement,
+          receivableFallback,
+        );
+
+        expect(sideAmount(fallbackEntries, "1400-external-receivable", "debit")).toBe(500n);
+        expect(sideAmount(fallbackEntries, accounts.cardReceivable, "debit")).toBe(0n);
+        const balancedResult10 = yield* balanced(fallbackEntries);
+        expect(balancedResult10).toBe(true);
+
+        const cardEntries = yield* Accounting.toJournalEntries(receipt, settlement, accounts);
+
+        expect(sideAmount(cardEntries, accounts.cardReceivable, "debit")).toBe(500n);
+        expect(sideAmount(cardEntries, "2600-loyalty-points-liability", "debit")).toBe(0n);
+        const balancedResult11 = yield* balanced(cardEntries);
+        expect(balancedResult11).toBe(true);
+      }),
+  );
+
+  it.effect("resolves refund payout accounts from payoutKind unless overridden", () =>
+    Effect.gen(function* () {
+      const receipt = yield* buildReceipt(mixedReceiptRaw);
+
+      const settlement = yield* Tender.settle(receipt, [
+        Tender.Card.make({ id: "card-1", amount: makeMoney(1065n) }),
+      ]);
+
+      const payoutAccounts: Accounting.AccountMap = {
+        ...accounts,
+        externalReceivable: "1400-external-receivable",
+        externalAccounts: { "lanka-qr": "1420-qr-clearing" },
+      };
+
+      const makePayoutRefund = (payoutKind: string) =>
+        payoutKind === "legacy"
+          ? Refund.partial(receipt, makeMoney(500n))
+          : Refund.partial(receipt, makeMoney(500n), { payoutKind });
+
+      const cases: ReadonlyArray<readonly [string, string]> = [
+        ["legacy", accounts.cash],
+        ["cash", accounts.cash],
+        ["card", accounts.cardReceivable],
+        ["gift-card", accounts.giftCardLiability],
+        ["store-credit", accounts.storeCreditLiability ?? accounts.giftCardLiability],
+        ["loyalty-points", accounts.loyaltyLiability ?? accounts.giftCardLiability],
+        ["lanka-qr", "1420-qr-clearing"],
+        ["bank-transfer", "1400-external-receivable"],
+      ];
+
+      for (const [payoutKind, expectedAccount] of cases) {
+        const refund = yield* makePayoutRefund(payoutKind);
+
+        const entries = yield* Accounting.toJournalEntries(receipt, settlement, payoutAccounts, {
+          refund,
+        });
+
+        const refundEntries = Array.filter(
+          entries,
+          (entry) => entry.reference === `refund:${refund.id}`,
+        );
+
+        const tenderEntries = Array.filter(refundEntries, (entry) =>
+          Str.endsWith(".tender")(entry.id),
+        );
+
+        expect(tenderEntries).toHaveLength(1);
+        expect(tenderEntries[0]?.account).toBe(expectedAccount);
+        expect(tenderEntries[0]?.credit.amount).toBe(500n);
+        const balancedResult12 = yield* balanced(refundEntries);
+        expect(balancedResult12).toBe(true);
+      }
+
+      const externalRefund = yield* makePayoutRefund("bank-transfer");
+
+      const fallbackEntries = yield* Accounting.toJournalEntries(receipt, settlement, accounts, {
+        refund: externalRefund,
+      });
+
+      const fallbackRefundEntries = Array.filter(
+        fallbackEntries,
+        (entry) => entry.reference === `refund:${externalRefund.id}`,
+      );
+
+      const fallbackTender = Array.filter(fallbackRefundEntries, (entry) =>
         Str.endsWith(".tender")(entry.id),
       );
 
-      expect(tenderEntries).toHaveLength(1);
-      expect(tenderEntries[0]?.account).toBe(expectedAccount);
-      expect(tenderEntries[0]?.credit.amount).toBe(500n);
-      expect(Effect.runSync(balanced(refundEntries))).toBe(true);
-    }
+      expect(fallbackTender[0]?.account).toBe(accounts.cardReceivable);
 
-    const externalRefund = makePayoutRefund("bank-transfer");
+      const overriddenRefund = yield* makePayoutRefund("card");
 
-    const fallbackEntries = Effect.runSync(
-      Accounting.toJournalEntries(receipt, settlement, accounts, { refund: externalRefund }),
-    );
+      const overrideEntries = yield* Accounting.toJournalEntries(
+        receipt,
+        settlement,
+        payoutAccounts,
+        {
+          refund: overriddenRefund,
+          refundAccount: "9999-explicit-refund",
+        },
+      );
 
-    const fallbackRefundEntries = Array.filter(
-      fallbackEntries,
-      (entry) => entry.reference === `refund:${externalRefund.id}`,
-    );
+      const overrideRefundEntries = Array.filter(
+        overrideEntries,
+        (entry) => entry.reference === `refund:${overriddenRefund.id}`,
+      );
 
-    const fallbackTender = Array.filter(fallbackRefundEntries, (entry) =>
-      Str.endsWith(".tender")(entry.id),
-    );
+      const overrideTender = Array.filter(overrideRefundEntries, (entry) =>
+        Str.endsWith(".tender")(entry.id),
+      );
 
-    expect(fallbackTender[0]?.account).toBe(accounts.cardReceivable);
+      expect(overrideTender[0]?.account).toBe("9999-explicit-refund");
+    }),
+  );
 
-    const overriddenRefund = makePayoutRefund("card");
+  it.effect("round-trips journal entries and exposes their side amount", () =>
+    Effect.gen(function* () {
+      const receipt = yield* buildReceipt(mixedReceiptRaw);
 
-    const overrideEntries = Effect.runSync(
-      Accounting.toJournalEntries(receipt, settlement, payoutAccounts, {
-        refund: overriddenRefund,
-        refundAccount: "9999-explicit-refund",
-      }),
-    );
+      const settlement = yield* Tender.settle(receipt, [
+        Tender.Card.make({ id: "card-1", amount: makeMoney(1065n) }),
+      ]);
 
-    const overrideRefundEntries = Array.filter(
-      overrideEntries,
-      (entry) => entry.reference === `refund:${overriddenRefund.id}`,
-    );
+      const entries = yield* Accounting.toJournalEntries(receipt, settlement, accounts);
 
-    const overrideTender = Array.filter(overrideRefundEntries, (entry) =>
-      Str.endsWith(".tender")(entry.id),
-    );
+      const first = entries[0];
 
-    expect(overrideTender[0]?.account).toBe("9999-explicit-refund");
-  });
+      expect(first).toBeDefined();
 
-  it("round-trips journal entries and exposes their side amount", () => {
-    const receipt = Effect.runSync(buildReceipt(mixedReceiptRaw));
+      if (first === undefined) {
+        return;
+      }
 
-    const settlement = Effect.runSync(
-      Tender.settle(receipt, [Tender.Card.make({ id: "card-1", amount: makeMoney(1065n) })]),
-    );
+      const encoded = yield* Schema.encodeEffect(Accounting.JournalEntry)(first);
+      const decoded = yield* Schema.decodeEffect(Accounting.JournalEntry)(encoded);
 
-    const entries = Effect.runSync(Accounting.toJournalEntries(receipt, settlement, accounts));
-
-    const first = entries[0];
-
-    expect(first).toBeDefined();
-
-    if (first === undefined) {
-      return;
-    }
-
-    const encoded = Effect.runSync(Schema.encodeEffect(Accounting.JournalEntry)(first));
-    const decoded = Effect.runSync(Schema.decodeEffect(Accounting.JournalEntry)(encoded));
-
-    expect(Equal.equals(decoded, first)).toBe(true);
-    expect(
-      Money.equal(first.amount, Money.isPositive(first.debit) ? first.debit : first.credit),
-    ).toBe(true);
-  });
+      expect(Equal.equals(decoded, first)).toBe(true);
+      expect(
+        Money.equal(first.amount, Money.isPositive(first.debit) ? first.debit : first.credit),
+      ).toBe(true);
+    }),
+  );
 });
 
 describe("Accounting property invariants", () => {
-  it("balances receipts, multi-tender settlements, and partial refunds", () => {
-    runProperty(accountingCaseArb, (raw) =>
+  it.effect.prop(
+    "balances receipts, multi-tender settlements, and partial refunds",
+    { raw: accountingCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const receipt = yield* buildReceipt(raw.receipt);
         const tenders = Array.map(raw.tenders, (tender, index) => makeTender(tender, index));
@@ -890,6 +897,6 @@ describe("Accounting property invariants", () => {
           refund.amount.amount > 0n
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-accounting" } },
+  );
 });

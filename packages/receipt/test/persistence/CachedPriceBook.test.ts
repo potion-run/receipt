@@ -1,12 +1,12 @@
-// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - tests exercise the pinned effect/persistence and SQLite adapters
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off strictEffectProvide:off - tests exercise the pinned effect/persistence and SQLite adapters
 import assert from "node:assert/strict";
 import { SqliteClient } from "@effect/sql-sqlite-node";
+import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Persistence from "effect/persistence/Persistence";
 import * as Ref from "effect/Ref";
-import { describe, expect, it } from "vitest";
 import { USD } from "../../src/money/currencies/USD.ts";
 import * as Money from "../../src/money/Money.ts";
 import * as CachedPriceBook from "../../src/persistence/CachedPriceBook.ts";
@@ -16,8 +16,8 @@ const makeMoney = (amount: bigint): Money.Money<string> =>
   Effect.runSync(Money.make(USD, amount, 2));
 
 describe("CachedPriceBook", () => {
-  it("caches lookups in memory and reuses persisted results across caches", () => {
-    const program = Effect.gen(function* () {
+  it.effect("caches lookups in memory and reuses persisted results across caches", () =>
+    Effect.gen(function* () {
       const calls = yield* Ref.make(0);
 
       const load = (sku: string) =>
@@ -60,10 +60,8 @@ describe("CachedPriceBook", () => {
 
       const afterMissingAgain = yield* Ref.get(calls);
       expect(afterMissingAgain).toBe(2);
-    });
-
-    program.pipe(Effect.scoped, Effect.provide(Persistence.layerMemory), Effect.runSync);
-  });
+    }).pipe(Effect.scoped, Effect.provide(Persistence.layerMemory)),
+  );
 
   it("provides a PriceBook layer", () => {
     const load = (sku: string) =>
@@ -89,8 +87,8 @@ describe("CachedPriceBook", () => {
     );
   });
 
-  it("persists lookup results through SQL-backed persistence", () => {
-    const program = Effect.gen(function* () {
+  it.effect("persists lookup results through SQL-backed persistence", () =>
+    Effect.gen(function* () {
       const calls = yield* Ref.make(0);
 
       const load = (sku: string) =>
@@ -117,14 +115,11 @@ describe("CachedPriceBook", () => {
 
       const afterPersisted = yield* Ref.get(calls);
       expect(afterPersisted).toBe(1);
-    });
-
-    program.pipe(
+    }).pipe(
       Effect.scoped,
       Effect.provide(
         Persistence.layerSql.pipe(Layer.provide(SqliteClient.layer({ filename: ":memory:" }))),
       ),
-      Effect.runSync,
-    );
-  });
+    ),
+  );
 });

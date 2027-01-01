@@ -1,12 +1,12 @@
-// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - tests exercise the pinned effect/sql SQLite adapter against in-memory SQLite
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off strictEffectProvide:off - tests exercise the pinned effect/sql SQLite adapter against in-memory SQLite
 import { SqliteClient } from "@effect/sql-sqlite-node";
+import { describe, expect, it } from "@effect/vitest";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Model from "../../src/Model.ts";
 import { USD } from "../../src/money/currencies/USD.ts";
 import * as Money from "../../src/money/Money.ts";
@@ -61,8 +61,8 @@ const makeSnapshot = (
 const sqlLayer = Sql.layer.pipe(Layer.provide(SqliteClient.layer({ filename: ":memory:" })));
 
 describe("Sql CheckStore", () => {
-  it("supports create, read, list, update, and remove", () => {
-    const program = Effect.gen(function* () {
+  it.effect("supports create, read, list, update, and remove", () =>
+    Effect.gen(function* () {
       const store = yield* CheckStore.CheckStore;
       const initialState = makeState(100n);
       const created = yield* store.create("check-1", initialState);
@@ -96,13 +96,11 @@ describe("Sql CheckStore", () => {
 
       const remaining = yield* store.list;
       expect(remaining.length).toBe(0);
-    });
+    }).pipe(Effect.provide(sqlLayer)),
+  );
 
-    program.pipe(Effect.provide(sqlLayer), Effect.runSync);
-  });
-
-  it("rejects duplicate creation and missing removal", () => {
-    const program = Effect.gen(function* () {
+  it.effect("rejects duplicate creation and missing removal", () =>
+    Effect.gen(function* () {
       const store = yield* CheckStore.CheckStore;
       yield* store.create("check-1", makeState(100n));
 
@@ -115,13 +113,11 @@ describe("Sql CheckStore", () => {
 
       const missing = yield* Effect.flip(store.remove("check-2"));
       expect(Schema.is(CheckStore.CheckNotFoundError)(missing)).toBe(true);
-    });
+    }).pipe(Effect.provide(sqlLayer)),
+  );
 
-    program.pipe(Effect.provide(sqlLayer), Effect.runSync);
-  });
-
-  it("rejects stale optimistic updates without changing stored state", () => {
-    const program = Effect.gen(function* () {
+  it.effect("rejects stale optimistic updates without changing stored state", () =>
+    Effect.gen(function* () {
       const store = yield* CheckStore.CheckStore;
       yield* store.create("check-1", makeState(100n));
       const updated = yield* store.update("check-1", 1, makeState(200n));
@@ -143,13 +139,11 @@ describe("Sql CheckStore", () => {
 
       const missing = yield* Effect.flip(store.update("check-2", 1, makeState(400n)));
       expect(Schema.is(CheckStore.CheckNotFoundError)(missing)).toBe(true);
-    });
+    }).pipe(Effect.provide(sqlLayer)),
+  );
 
-    program.pipe(Effect.provide(sqlLayer), Effect.runSync);
-  });
-
-  it("allows only one concurrent update for the same version", () => {
-    const program = Effect.gen(function* () {
+  it.effect("allows only one concurrent update for the same version", () =>
+    Effect.gen(function* () {
       const store = yield* CheckStore.CheckStore;
       yield* store.create("check-1", makeState(100n));
 
@@ -172,15 +166,13 @@ describe("Sql CheckStore", () => {
 
       const current = yield* store.get("check-1");
       expect(current.version).toBe(2);
-    });
-
-    program.pipe(Effect.provide(sqlLayer), Effect.runSync);
-  });
+    }).pipe(Effect.provide(sqlLayer)),
+  );
 });
 
 describe("Sql ReceiptStore", () => {
-  it("supports save, read, list, and remove", () => {
-    const program = Effect.gen(function* () {
+  it.effect("supports save, read, list, and remove", () =>
+    Effect.gen(function* () {
       const store = yield* ReceiptStore.ReceiptStore;
       const missing = yield* Effect.flip(store.get("missing"));
 
@@ -204,13 +196,11 @@ describe("Sql ReceiptStore", () => {
 
       const removed = yield* Effect.flip(store.get("receipt-1"));
       expect(Schema.is(ReceiptStore.ReceiptNotFoundError)(removed)).toBe(true);
-    });
+    }).pipe(Effect.provide(sqlLayer)),
+  );
 
-    program.pipe(Effect.provide(sqlLayer), Effect.runSync);
-  });
-
-  it("isolates stored snapshots from caller mutation and overwrite", () => {
-    const program = Effect.gen(function* () {
+  it.effect("isolates stored snapshots from caller mutation and overwrite", () =>
+    Effect.gen(function* () {
       const store = yield* ReceiptStore.ReceiptStore;
       const adjustments = [makeAdjustment("adj-1", 50n)];
       const snapshot = makeSnapshot(1200n, adjustments);
@@ -233,13 +223,11 @@ describe("Sql ReceiptStore", () => {
       const stored = yield* store.get("receipt-1");
       expect(stored.snapshot.totals.grandTotal.amount).toBe(1200n);
       expect(stored.snapshot.adjustments.length).toBe(1);
-    });
+    }).pipe(Effect.provide(sqlLayer)),
+  );
 
-    program.pipe(Effect.provide(sqlLayer), Effect.runSync);
-  });
-
-  it("provides both stores through the combined SQL layer", () => {
-    const program = Effect.gen(function* () {
+  it.effect("provides both stores through the combined SQL layer", () =>
+    Effect.gen(function* () {
       const checks = yield* CheckStore.CheckStore;
       const receipts = yield* ReceiptStore.ReceiptStore;
       yield* checks.create("check-1", makeState(100n));
@@ -250,8 +238,6 @@ describe("Sql ReceiptStore", () => {
 
       expect(check.version).toBe(1);
       expect(receipt.snapshot.totals.grandTotal.amount).toBe(100n);
-    });
-
-    program.pipe(Effect.provide(sqlLayer), Effect.runSync);
-  });
+    }).pipe(Effect.provide(sqlLayer)),
+  );
 });

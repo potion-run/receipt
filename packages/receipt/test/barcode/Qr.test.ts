@@ -1,7 +1,8 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Str from "effect/String";
-import { describe, expect, it } from "vitest";
 import type { QrCapacityError } from "../../src/barcode/Error.ts";
 import { getModule, type QrErrorCorrection, type QrMatrix } from "../../src/barcode/Model.ts";
 import * as Qr from "../../src/barcode/Qr.ts";

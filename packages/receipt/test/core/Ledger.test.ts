@@ -1,8 +1,9 @@
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import assert from "node:assert/strict";
+import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
-import { describe, expect, it } from "vitest";
 import * as Error from "../../src/Error.ts";
 import * as Ledger from "../../src/Ledger.ts";
 import * as Model from "../../src/Model.ts";
@@ -102,94 +103,104 @@ const makeSnapshot = () => {
 };
 
 describe("Ledger totals", () => {
-  it("computes gross from quantity, unit price, and modifiers", () => {
-    const state = makeState();
-    const gross = Effect.runSync(Ledger.gross(state));
+  it.effect("computes gross from quantity, unit price, and modifiers", () =>
+    Effect.gen(function* () {
+      const state = makeState();
+      const gross = yield* Ledger.gross(state);
 
-    expect(gross.amount).toBe(1699n);
-    expect(gross.scale).toBe(2);
+      expect(gross.amount).toBe(1699n);
+      expect(gross.scale).toBe(2);
 
-    const lineGross = Effect.runSync(Ledger.lineGross(state.lines[0]));
+      const lineGross = yield* Ledger.lineGross(state.lines[0]);
 
-    expect(lineGross.amount).toBe(1000n);
-  });
+      expect(lineGross.amount).toBe(1000n);
+    }),
+  );
 
-  it("computes gross, discounts, fees, tax, rounding, tip, and grandTotal", () => {
-    const result = Effect.runSync(Ledger.totals(makeState()));
+  it.effect("computes gross, discounts, fees, tax, rounding, tip, and grandTotal", () =>
+    Effect.gen(function* () {
+      const result = yield* Ledger.totals(makeState());
 
-    expect(result.gross.amount).toBe(1699n);
-    expect(result.discounts.amount).toBe(150n);
-    expect(result.fees.amount).toBe(100n);
-    expect(result.tax.amount).toBe(70n);
-    expect(result.rounding.amount).toBe(-11n);
-    expect(result.tip.amount).toBe(200n);
-    expect(result.grandTotal.amount).toBe(1908n);
-    expect(
-      result.gross.amount -
-        result.discounts.amount +
-        result.fees.amount +
-        result.tax.amount +
-        result.rounding.amount +
-        result.tip.amount,
-    ).toBe(result.grandTotal.amount);
-  });
+      expect(result.gross.amount).toBe(1699n);
+      expect(result.discounts.amount).toBe(150n);
+      expect(result.fees.amount).toBe(100n);
+      expect(result.tax.amount).toBe(70n);
+      expect(result.rounding.amount).toBe(-11n);
+      expect(result.tip.amount).toBe(200n);
+      expect(result.grandTotal.amount).toBe(1908n);
+      expect(
+        result.gross.amount -
+          result.discounts.amount +
+          result.fees.amount +
+          result.tax.amount +
+          result.rounding.amount +
+          result.tip.amount,
+      ).toBe(result.grandTotal.amount);
+    }),
+  );
 
-  it("exposes individual total calculators and grandTotal", () => {
-    const state = makeState();
+  it.effect("exposes individual total calculators and grandTotal", () =>
+    Effect.gen(function* () {
+      const state = makeState();
 
-    expect(Effect.runSync(Ledger.discounts(state)).amount).toBe(150n);
-    expect(Effect.runSync(Ledger.fees(state)).amount).toBe(100n);
-    expect(Effect.runSync(Ledger.tax(state)).amount).toBe(70n);
-    expect(Effect.runSync(Ledger.rounding(state)).amount).toBe(-11n);
-    expect(Effect.runSync(Ledger.tip(state)).amount).toBe(200n);
-    expect(Effect.runSync(Ledger.grandTotal(state)).amount).toBe(1908n);
-  });
+      expect((yield* Ledger.discounts(state)).amount).toBe(150n);
+      expect((yield* Ledger.fees(state)).amount).toBe(100n);
+      expect((yield* Ledger.tax(state)).amount).toBe(70n);
+      expect((yield* Ledger.rounding(state)).amount).toBe(-11n);
+      expect((yield* Ledger.tip(state)).amount).toBe(200n);
+      expect((yield* Ledger.grandTotal(state)).amount).toBe(1908n);
+    }),
+  );
 
-  it("returns zero totals for an empty state", () => {
-    const state = Model.PricingState.make({
-      currency: USD,
-      lines: [],
-      adjustments: [],
-      taxLines: [],
-      fees: [],
-      tips: [],
-      rounding: [],
-    });
+  it.effect("returns zero totals for an empty state", () =>
+    Effect.gen(function* () {
+      const state = Model.PricingState.make({
+        currency: USD,
+        lines: [],
+        adjustments: [],
+        taxLines: [],
+        fees: [],
+        tips: [],
+        rounding: [],
+      });
 
-    const result = Effect.runSync(Ledger.totals(state));
+      const result = yield* Ledger.totals(state);
 
-    expect(result.gross.amount).toBe(0n);
-    expect(result.discounts.amount).toBe(0n);
-    expect(result.fees.amount).toBe(0n);
-    expect(result.tax.amount).toBe(0n);
-    expect(result.rounding.amount).toBe(0n);
-    expect(result.tip.amount).toBe(0n);
-    expect(result.grandTotal.amount).toBe(0n);
-  });
+      expect(result.gross.amount).toBe(0n);
+      expect(result.discounts.amount).toBe(0n);
+      expect(result.fees.amount).toBe(0n);
+      expect(result.tax.amount).toBe(0n);
+      expect(result.rounding.amount).toBe(0n);
+      expect(result.tip.amount).toBe(0n);
+      expect(result.grandTotal.amount).toBe(0n);
+    }),
+  );
 
-  it("fails with Money CurrencyMismatchError for mixed currencies", () => {
-    const eurLine = Model.LineItem.make({
-      id: "line-eur",
-      name: "Croissant",
-      quantity: Count.each(1),
-      unitPrice: Effect.runSync(Money.make(EUR, 300n, 2)),
-      modifiers: [],
-    });
+  it.effect("fails with Money CurrencyMismatchError for mixed currencies", () =>
+    Effect.gen(function* () {
+      const eurLine = Model.LineItem.make({
+        id: "line-eur",
+        name: "Croissant",
+        quantity: Count.each(1),
+        unitPrice: yield* Money.make(EUR, 300n, 2),
+        modifiers: [],
+      });
 
-    const state = Model.PricingState.make({
-      currency: USD,
-      lines: [eurLine],
-      adjustments: [],
-      taxLines: [],
-      fees: [],
-      tips: [],
-      rounding: [],
-    });
+      const state = Model.PricingState.make({
+        currency: USD,
+        lines: [eurLine],
+        adjustments: [],
+        taxLines: [],
+        fees: [],
+        tips: [],
+        rounding: [],
+      });
 
-    const error = Ledger.totals(state).pipe(Effect.flip, Effect.runSync);
+      const error = yield* Effect.flip(Ledger.totals(state));
 
-    expect(Predicate.isTagged(error, "CurrencyMismatchError")).toBe(true);
-  });
+      expect(Predicate.isTagged(error, "CurrencyMismatchError")).toBe(true);
+    }),
+  );
 });
 
 describe("Ledger balance invariants", () => {

@@ -1,10 +1,10 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Bundle from "../../src/Bundle.ts";
 import * as Deposit from "../../src/Deposit.ts";
 import * as Discount from "../../src/Discount.ts";
@@ -143,20 +143,6 @@ const sumLineGrosses = (
     );
   });
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-bundle-deposit",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
-
 interface DepositCase {
   readonly linePrice: bigint;
   readonly quantity: number;
@@ -210,8 +196,10 @@ const makeState = (line: Model.LineItem): Model.PricingState =>
   });
 
 describe("bundle allocation property invariants", () => {
-  it("sums expanded component prices to the fixed bundle price", () => {
-    runProperty(bundleCaseArb, (raw) =>
+  it.effect.prop(
+    "sums expanded component prices to the fixed bundle price",
+    { raw: bundleCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const expanded = yield* expandCase(raw);
         const total = yield* sumLineGrosses(expanded);
@@ -233,75 +221,81 @@ describe("bundle allocation property invariants", () => {
           allSingleBasis
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-bundle-deposit" } },
+  );
 });
 
 describe("bundle component modifier guards", () => {
-  it("rejects components whose modifiers exceed their allocated share", () => {
-    const modifier = Model.Modifier.make({
-      id: "mod-1",
-      name: "Extra",
-      unitPrice: money(600n),
-      quantity: Count.each(1),
-    });
+  it.effect("rejects components whose modifiers exceed their allocated share", () =>
+    Effect.gen(function* () {
+      const modifier = Model.Modifier.make({
+        id: "mod-1",
+        name: "Extra",
+        unitPrice: money(600n),
+        quantity: Count.each(1),
+      });
 
-    const componentLine = Model.LineItem.make({
-      id: "component-1",
-      name: "Component",
-      quantity: Count.each(1),
-      unitPrice: money(1000n),
-      modifiers: [modifier],
-    });
+      const componentLine = Model.LineItem.make({
+        id: "component-1",
+        name: "Component",
+        quantity: Count.each(1),
+        unitPrice: money(1000n),
+        modifiers: [modifier],
+      });
 
-    const bundle = Bundle.BundleItem.make({
-      id: "bundle-1",
-      name: "Bundle",
-      price: money(500n),
-      components: [Bundle.BundleComponent.make({ line: componentLine })],
-    });
+      const bundle = Bundle.BundleItem.make({
+        id: "bundle-1",
+        name: "Bundle",
+        price: money(500n),
+        components: [Bundle.BundleComponent.make({ line: componentLine })],
+      });
 
-    const error = Effect.runSync(Bundle.expandBundle(bundle).pipe(Effect.flip));
+      const error = yield* Bundle.expandBundle(bundle).pipe(Effect.flip);
 
-    expect(Predicate.isTagged(error, "InvalidPricingStateError")).toBe(true);
-    expect(
-      Predicate.isTagged(error, "InvalidPricingStateError") && error.field === "components",
-    ).toBe(true);
-  });
+      expect(Predicate.isTagged(error, "InvalidPricingStateError")).toBe(true);
+      expect(
+        Predicate.isTagged(error, "InvalidPricingStateError") && error.field === "components",
+      ).toBe(true);
+    }),
+  );
 
-  it("keeps non-negative unit prices when component modifiers fit their share", () => {
-    const modifier = Model.Modifier.make({
-      id: "mod-1",
-      name: "Extra",
-      unitPrice: money(100n),
-      quantity: Count.each(1),
-    });
+  it.effect("keeps non-negative unit prices when component modifiers fit their share", () =>
+    Effect.gen(function* () {
+      const modifier = Model.Modifier.make({
+        id: "mod-1",
+        name: "Extra",
+        unitPrice: money(100n),
+        quantity: Count.each(1),
+      });
 
-    const componentLine = Model.LineItem.make({
-      id: "component-1",
-      name: "Component",
-      quantity: Count.each(1),
-      unitPrice: money(1000n),
-      modifiers: [modifier],
-    });
+      const componentLine = Model.LineItem.make({
+        id: "component-1",
+        name: "Component",
+        quantity: Count.each(1),
+        unitPrice: money(1000n),
+        modifiers: [modifier],
+      });
 
-    const bundle = Bundle.BundleItem.make({
-      id: "bundle-1",
-      name: "Bundle",
-      price: money(500n),
-      components: [Bundle.BundleComponent.make({ line: componentLine })],
-    });
+      const bundle = Bundle.BundleItem.make({
+        id: "bundle-1",
+        name: "Bundle",
+        price: money(500n),
+        components: [Bundle.BundleComponent.make({ line: componentLine })],
+      });
 
-    const expanded = Effect.runSync(Bundle.expandBundle(bundle));
+      const expanded = yield* Bundle.expandBundle(bundle);
 
-    expect(expanded.length).toBe(1);
-    expect(expanded[0]?.unitPrice.amount).toBe(400n);
-  });
+      expect(expanded.length).toBe(1);
+      expect(expanded[0]?.unitPrice.amount).toBe(400n);
+    }),
+  );
 });
 
 describe("deposit property invariants", () => {
-  it("never reduces deposits with percentage or fixed order discounts", () => {
-    runProperty(depositCaseArb, (raw) =>
+  it.effect.prop(
+    "never reduces deposits with percentage or fixed order discounts",
+    { raw: depositCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const line = makeLine("line-1", raw.linePrice, raw.quantity, "standard");
 
@@ -356,58 +350,63 @@ describe("deposit property invariants", () => {
           discountApplied
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-bundle-deposit" } },
+  );
 
-  it("applies non-discountable per-unit deposits with configurable taxability", () => {
-    const line = makeLine("line-1", 1000n, 3, "standard");
+  it.effect("applies non-discountable per-unit deposits with configurable taxability", () =>
+    Effect.gen(function* () {
+      const line = makeLine("line-1", 1000n, 3, "standard");
 
-    const spec = Deposit.DepositSpec.make({
-      id: "eco-1",
-      name: "Eco fee",
-      kind: "eco",
-      amount: money(25n),
-      isTaxable: true,
-    });
+      const spec = Deposit.DepositSpec.make({
+        id: "eco-1",
+        name: "Eco fee",
+        kind: "eco",
+        amount: money(25n),
+        isTaxable: true,
+      });
 
-    const result = Effect.runSync(Deposit.apply(spec)(makeState(line)));
+      const result = yield* Deposit.apply(spec)(makeState(line));
 
-    expect(result.fees.length).toBe(1);
-    expect(result.fees[0]?.amount.amount).toBe(75n);
-    expect(result.fees[0]?.isTaxable).toBe(true);
-    expect(result.fees[0]?.isDiscountable).toBe(false);
-    expect(Effect.runSync(Ledger.fees(result)).amount).toBe(75n);
-  });
+      expect(result.fees.length).toBe(1);
+      expect(result.fees[0]?.amount.amount).toBe(75n);
+      expect(result.fees[0]?.isTaxable).toBe(true);
+      expect(result.fees[0]?.isDiscountable).toBe(false);
+      expect((yield* Ledger.fees(result)).amount).toBe(75n);
+    }),
+  );
 
-  it("credits refundable deposits on return and leaves non-refundable deposits", () => {
-    const line = makeLine("line-1", 1000n, 2, "standard");
+  it.effect("credits refundable deposits on return and leaves non-refundable deposits", () =>
+    Effect.gen(function* () {
+      const line = makeLine("line-1", 1000n, 2, "standard");
 
-    const refundable = Deposit.DepositSpec.make({
-      id: "bottle-1",
-      name: "Bottle deposit",
-      kind: "bottle",
-      amount: money(100n),
-      refundable: true,
-    });
+      const refundable = Deposit.DepositSpec.make({
+        id: "bottle-1",
+        name: "Bottle deposit",
+        kind: "bottle",
+        amount: money(100n),
+        refundable: true,
+      });
 
-    const nonRefundable = Deposit.DepositSpec.make({
-      id: "container-1",
-      name: "Container fee",
-      kind: "container",
-      amount: money(50n),
-      refundable: false,
-    });
+      const nonRefundable = Deposit.DepositSpec.make({
+        id: "container-1",
+        name: "Container fee",
+        kind: "container",
+        amount: money(50n),
+        refundable: false,
+      });
 
-    const withDeposits = Effect.runSync(
-      Rule.sequence(Deposit.apply(refundable), Deposit.apply(nonRefundable))(makeState(line)),
-    );
+      const withDeposits = yield* Rule.sequence(
+        Deposit.apply(refundable),
+        Deposit.apply(nonRefundable),
+      )(makeState(line));
 
-    const afterReturn = Effect.runSync(Deposit.refund(refundable)(withDeposits));
+      const afterReturn = yield* Deposit.refund(refundable)(withDeposits);
 
-    const skippedReturn = Effect.runSync(Deposit.refund(nonRefundable)(withDeposits));
+      const skippedReturn = yield* Deposit.refund(nonRefundable)(withDeposits);
 
-    expect(Effect.runSync(Ledger.fees(withDeposits)).amount).toBe(300n);
-    expect(Effect.runSync(Ledger.fees(afterReturn)).amount).toBe(100n);
-    expect(Equal.equals(skippedReturn, withDeposits)).toBe(true);
-  });
+      expect((yield* Ledger.fees(withDeposits)).amount).toBe(300n);
+      expect((yield* Ledger.fees(afterReturn)).amount).toBe(100n);
+      expect(Equal.equals(skippedReturn, withDeposits)).toBe(true);
+    }),
+  );
 });

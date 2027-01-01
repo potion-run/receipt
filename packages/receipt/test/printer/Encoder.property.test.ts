@@ -1,10 +1,10 @@
-// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary is the pinned property-testing API
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary and @effect/vitest are the pinned test APIs
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { describe, expect, it } from "vitest";
 import * as Doc from "../../src/printer/Doc.ts";
 import * as EncoderSupport from "../../src/printer/EncoderSupport.ts";
 import type { PrinterEncodeError } from "../../src/printer/Error.ts";
@@ -230,23 +230,11 @@ const validDocArbitrary: Arbitrary.Arbitrary<Doc.Doc> = Arbitrary.map(
   (docs) => Doc.vsep(docs),
 );
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 30,
-      seed: "recipt-printer",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
-
 describe("encoder property invariants", () => {
-  it("encodes valid docs with protocol init bytes deterministically", () => {
-    runProperty(validDocArbitrary, (doc) =>
+  it.effect.prop(
+    "encodes valid docs with protocol init bytes deterministically",
+    { doc: validDocArbitrary },
+    ({ doc }) =>
       Effect.gen(function* () {
         const options: EscPos.EncodeOptions = { width: 42, codepage: "utf8" };
         const esc = yield* EscPos.encode(doc, options);
@@ -263,8 +251,8 @@ describe("encoder property invariants", () => {
           equalBytes(star, starAgain)
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 30, seed: "recipt-printer" } },
+  );
 
   it("exports both encoders from the package barrel", () => {
     expect(Package.EscPos.encode).toBe(EscPos.encode);

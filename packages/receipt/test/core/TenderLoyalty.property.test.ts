@@ -1,10 +1,10 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as CashRounding from "../../src/CashRounding.ts";
 import type { PricingError } from "../../src/Error.ts";
 import * as Ledger from "../../src/Ledger.ts";
@@ -374,20 +374,6 @@ const clawbackCaseArb: Arbitrary.Arbitrary<ClawbackCase> = Arbitrary.map(
   ([refund, extra, moneyPerPoint]) => ({ refund, extra, moneyPerPoint }),
 );
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-tender-loyalty",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
-
 const roundTrip = <A, E>(schema: Schema.Codec<A, E, never, never>, value: A): A => {
   const encoded = Effect.runSync(Schema.encodeEffect(schema)(value));
 
@@ -395,173 +381,181 @@ const roundTrip = <A, E>(schema: Schema.Codec<A, E, never, never>, value: A): A 
 };
 
 describe("Tender settlement", () => {
-  it("settles mixed post-tax tenders without altering tax or gross", () => {
-    const receipt = Effect.runSync(snapshotFromState(simpleState(1000n, USD, 100n, 50n, 90n, 25n)));
+  it.effect("settles mixed post-tax tenders without altering tax or gross", () =>
+    Effect.gen(function* () {
+      const receipt = yield* snapshotFromState(simpleState(1000n, USD, 100n, 50n, 90n, 25n));
 
-    const tenders: ReadonlyArray<Tender.Tender> = [
-      Tender.Card.make({ id: "card-1", amount: makeMoney(300n), reference: "auth-1" }),
-      Tender.GiftCard.make({ id: "gift-1", amount: makeMoney(300n), code: "gc-1" }),
-      Tender.StoreCredit.make({ id: "credit-1", amount: makeMoney(200n), accountId: "acct-1" }),
-      Tender.LoyaltyPoints.make({
-        id: "points-1",
-        amount: makeMoney(265n),
-        points: Count.each(265),
-        memberId: "member-1",
-      }),
-    ];
+      const tenders: ReadonlyArray<Tender.Tender> = [
+        Tender.Card.make({ id: "card-1", amount: makeMoney(300n), reference: "auth-1" }),
+        Tender.GiftCard.make({ id: "gift-1", amount: makeMoney(300n), code: "gc-1" }),
+        Tender.StoreCredit.make({ id: "credit-1", amount: makeMoney(200n), accountId: "acct-1" }),
+        Tender.LoyaltyPoints.make({
+          id: "points-1",
+          amount: makeMoney(265n),
+          points: Count.each(265),
+          memberId: "member-1",
+        }),
+      ];
 
-    const settlement = Effect.runSync(Tender.settle(receipt, tenders));
+      const settlement = yield* Tender.settle(receipt, tenders);
 
-    expect(settlement.amountPaid.amount).toBe(1065n);
-    expect(settlement.balanceDue.amount).toBe(0n);
-    expect(settlement.changeDue.amount).toBe(0n);
-    expect(settlement.cashRoundingDelta.amount).toBe(0n);
-    expect(settlement.grandTotal.amount).toBe(1065n);
-    expect(settlement.isSettled).toBe(true);
-    expect(settlement.tenders.length).toBe(4);
-    expect(Money.equal(settlement.totals.gross, receipt.totals.gross)).toBe(true);
-    expect(Money.equal(settlement.totals.tax, receipt.totals.tax)).toBe(true);
-    expect(settlement.totals.gross.amount).toBe(1000n);
-    expect(settlement.totals.tax.amount).toBe(90n);
-  });
+      expect(settlement.amountPaid.amount).toBe(1065n);
+      expect(settlement.balanceDue.amount).toBe(0n);
+      expect(settlement.changeDue.amount).toBe(0n);
+      expect(settlement.cashRoundingDelta.amount).toBe(0n);
+      expect(settlement.grandTotal.amount).toBe(1065n);
+      expect(settlement.isSettled).toBe(true);
+      expect(settlement.tenders.length).toBe(4);
+      expect(Money.equal(settlement.totals.gross, receipt.totals.gross)).toBe(true);
+      expect(Money.equal(settlement.totals.tax, receipt.totals.tax)).toBe(true);
+      expect(settlement.totals.gross.amount).toBe(1000n);
+      expect(settlement.totals.tax.amount).toBe(90n);
+    }),
+  );
 
-  it("rounds only cash tender amounts and computes exact changeDue", () => {
-    const receipt = Effect.runSync(snapshotFromState(simpleState(1233n, CAD)));
+  it.effect("rounds only cash tender amounts and computes exact changeDue", () =>
+    Effect.gen(function* () {
+      const receipt = yield* snapshotFromState(simpleState(1233n, CAD));
 
-    const rules = [
-      CashRounding.rule("cash", makeMoney(5n, CAD)),
-      CashRounding.rule("card", makeMoney(50n, CAD)),
-    ];
+      const rules = [
+        CashRounding.rule("cash", makeMoney(5n, CAD)),
+        CashRounding.rule("card", makeMoney(50n, CAD)),
+      ];
 
-    const cashSettlement = Effect.runSync(
-      Tender.settle(receipt, [Tender.Cash.make({ id: "cash-1", amount: makeMoney(2000n, CAD) })], {
-        rounding: rules,
-      }),
-    );
+      const cashSettlement = yield* Tender.settle(
+        receipt,
+        [Tender.Cash.make({ id: "cash-1", amount: makeMoney(2000n, CAD) })],
+        {
+          rounding: rules,
+        },
+      );
 
-    expect(cashSettlement.cashRoundingDelta.amount).toBe(2n);
-    expect(cashSettlement.amountPaid.amount).toBe(2000n);
-    expect(cashSettlement.changeDue.amount).toBe(765n);
-    expect(cashSettlement.balanceDue.amount).toBe(0n);
-    expect(cashSettlement.rounding.length).toBe(1);
-    expect(cashSettlement.rounding[0]?.original.amount).toBe(1233n);
-    expect(cashSettlement.rounding[0]?.rounded.amount).toBe(1235n);
+      expect(cashSettlement.cashRoundingDelta.amount).toBe(2n);
+      expect(cashSettlement.amountPaid.amount).toBe(2000n);
+      expect(cashSettlement.changeDue.amount).toBe(765n);
+      expect(cashSettlement.balanceDue.amount).toBe(0n);
+      expect(cashSettlement.rounding.length).toBe(1);
+      expect(cashSettlement.rounding[0]?.original.amount).toBe(1233n);
+      expect(cashSettlement.rounding[0]?.rounded.amount).toBe(1235n);
 
-    const cardSettlement = Effect.runSync(
-      Tender.settle(receipt, [Tender.Card.make({ id: "card-1", amount: makeMoney(1233n, CAD) })], {
-        rounding: rules,
-      }),
-    );
+      const cardSettlement = yield* Tender.settle(
+        receipt,
+        [Tender.Card.make({ id: "card-1", amount: makeMoney(1233n, CAD) })],
+        {
+          rounding: rules,
+        },
+      );
 
-    expect(cardSettlement.cashRoundingDelta.amount).toBe(0n);
-    expect(cardSettlement.rounding.length).toBe(0);
-    expect(cardSettlement.changeDue.amount).toBe(0n);
-    expect(cardSettlement.balanceDue.amount).toBe(0n);
-  });
+      expect(cardSettlement.cashRoundingDelta.amount).toBe(0n);
+      expect(cardSettlement.rounding.length).toBe(0);
+      expect(cardSettlement.changeDue.amount).toBe(0n);
+      expect(cardSettlement.balanceDue.amount).toBe(0n);
+    }),
+  );
 
-  it("scopes cash rounding to the cash portion in mixed tenders", () => {
-    const receipt = Effect.runSync(snapshotFromState(simpleState(1233n, CAD)));
+  it.effect("scopes cash rounding to the cash portion in mixed tenders", () =>
+    Effect.gen(function* () {
+      const receipt = yield* snapshotFromState(simpleState(1233n, CAD));
 
-    const rules = [CashRounding.rule("cash", makeMoney(5n, CAD))];
+      const rules = [CashRounding.rule("cash", makeMoney(5n, CAD))];
 
-    const settlement = Effect.runSync(
-      Tender.settle(
+      const settlement = yield* Tender.settle(
         receipt,
         [
           Tender.Card.make({ id: "card-1", amount: makeMoney(1000n, CAD) }),
           Tender.Cash.make({ id: "cash-1", amount: makeMoney(500n, CAD) }),
         ],
         { rounding: rules },
-      ),
-    );
+      );
 
-    expect(settlement.cashRoundingDelta.amount).toBe(2n);
-    expect(settlement.amountPaid.amount).toBe(1500n);
-    expect(settlement.changeDue.amount).toBe(265n);
-    expect(settlement.balanceDue.amount).toBe(0n);
-    expect(settlement.rounding[0]?.original.amount).toBe(233n);
-    expect(settlement.rounding[0]?.rounded.amount).toBe(235n);
-  });
+      expect(settlement.cashRoundingDelta.amount).toBe(2n);
+      expect(settlement.amountPaid.amount).toBe(1500n);
+      expect(settlement.changeDue.amount).toBe(265n);
+      expect(settlement.balanceDue.amount).toBe(0n);
+      expect(settlement.rounding[0]?.original.amount).toBe(233n);
+      expect(settlement.rounding[0]?.rounded.amount).toBe(235n);
+    }),
+  );
 
-  it("reports balanceDue for partial payments and accepts a pricing state directly", () => {
-    const receipt = Effect.runSync(snapshotFromState(simpleState(1233n, CAD)));
-    const rules = [CashRounding.rule("cash", makeMoney(5n, CAD))];
+  it.effect("reports balanceDue for partial payments and accepts a pricing state directly", () =>
+    Effect.gen(function* () {
+      const receipt = yield* snapshotFromState(simpleState(1233n, CAD));
+      const rules = [CashRounding.rule("cash", makeMoney(5n, CAD))];
 
-    const partial = Effect.runSync(
-      Tender.settle(receipt, [Tender.Card.make({ id: "card-1", amount: makeMoney(500n, CAD) })], {
-        rounding: rules,
-      }),
-    );
+      const partial = yield* Tender.settle(
+        receipt,
+        [Tender.Card.make({ id: "card-1", amount: makeMoney(500n, CAD) })],
+        {
+          rounding: rules,
+        },
+      );
 
-    expect(partial.amountPaid.amount).toBe(500n);
-    expect(partial.balanceDue.amount).toBe(733n);
-    expect(partial.changeDue.amount).toBe(0n);
-    expect(partial.cashRoundingDelta.amount).toBe(0n);
-    expect(partial.isSettled).toBe(false);
+      expect(partial.amountPaid.amount).toBe(500n);
+      expect(partial.balanceDue.amount).toBe(733n);
+      expect(partial.changeDue.amount).toBe(0n);
+      expect(partial.cashRoundingDelta.amount).toBe(0n);
+      expect(partial.isSettled).toBe(false);
 
-    const fromState = Effect.runSync(
-      Tender.settle(simpleState(500n), [
+      const fromState = yield* Tender.settle(simpleState(500n), [
         Tender.Cash.make({ id: "cash-1", amount: makeMoney(500n) }),
-      ]),
-    );
+      ]);
 
-    expect(fromState.isSettled).toBe(true);
-    expect(fromState.amountPaid.amount).toBe(500n);
-  });
+      expect(fromState.isSettled).toBe(true);
+      expect(fromState.amountPaid.amount).toBe(500n);
+    }),
+  );
 
-  it("scopes cash rounding to the cash portion when combined with external tenders", () => {
-    const receipt = Effect.runSync(snapshotFromState(simpleState(1233n, CAD)));
-    const rules = [CashRounding.rule("cash", makeMoney(5n, CAD))];
+  it.effect("scopes cash rounding to the cash portion when combined with external tenders", () =>
+    Effect.gen(function* () {
+      const receipt = yield* snapshotFromState(simpleState(1233n, CAD));
+      const rules = [CashRounding.rule("cash", makeMoney(5n, CAD))];
 
-    const external = Tender.External.make({
-      id: "external-1",
-      amount: makeMoney(1000n, CAD),
-      method: "pix",
-      category: "qr",
-    });
+      const external = Tender.External.make({
+        id: "external-1",
+        amount: makeMoney(1000n, CAD),
+        method: "pix",
+        category: "qr",
+      });
 
-    const overpaid = Effect.runSync(
-      Tender.settle(
+      const overpaid = yield* Tender.settle(
         receipt,
         [external, Tender.Cash.make({ id: "cash-1", amount: makeMoney(500n, CAD) })],
         { rounding: rules },
-      ),
-    );
+      );
 
-    expect(overpaid.cashRoundingDelta.amount).toBe(2n);
-    expect(overpaid.amountPaid.amount).toBe(1500n);
-    expect(overpaid.changeDue.amount).toBe(265n);
-    expect(overpaid.balanceDue.amount).toBe(0n);
-    expect(overpaid.rounding[0]?.original.amount).toBe(233n);
-    expect(overpaid.rounding[0]?.rounded.amount).toBe(235n);
+      expect(overpaid.cashRoundingDelta.amount).toBe(2n);
+      expect(overpaid.amountPaid.amount).toBe(1500n);
+      expect(overpaid.changeDue.amount).toBe(265n);
+      expect(overpaid.balanceDue.amount).toBe(0n);
+      expect(overpaid.rounding[0]?.original.amount).toBe(233n);
+      expect(overpaid.rounding[0]?.rounded.amount).toBe(235n);
 
-    const partial = Effect.runSync(
-      Tender.settle(
+      const partial = yield* Tender.settle(
         receipt,
         [external, Tender.Cash.make({ id: "cash-1", amount: makeMoney(100n, CAD) })],
         { rounding: rules },
-      ),
-    );
-
-    expect(partial.cashRoundingDelta.amount).toBe(0n);
-    expect(partial.amountPaid.amount).toBe(1100n);
-    expect(partial.changeDue.amount).toBe(0n);
-    expect(partial.balanceDue.amount).toBe(133n);
-  });
-
-  it("rejects blank external tender methods", () => {
-    const receipt = Effect.runSync(snapshotFromState(simpleState(1000n)));
-
-    for (const method of ["", "   "]) {
-      const failure = Effect.runSync(
-        Tender.settle(receipt, [
-          Tender.External.make({ id: "external-1", amount: makeMoney(1000n), method }),
-        ]).pipe(Effect.flip),
       );
 
-      expect(Predicate.isTagged(failure, "InvalidPricingStateError")).toBe(true);
-    }
-  });
+      expect(partial.cashRoundingDelta.amount).toBe(0n);
+      expect(partial.amountPaid.amount).toBe(1100n);
+      expect(partial.changeDue.amount).toBe(0n);
+      expect(partial.balanceDue.amount).toBe(133n);
+    }),
+  );
+
+  it.effect("rejects blank external tender methods", () =>
+    Effect.gen(function* () {
+      const receipt = yield* snapshotFromState(simpleState(1000n));
+
+      for (const method of ["", "   "]) {
+        const failure = yield* Tender.settle(receipt, [
+          Tender.External.make({ id: "external-1", amount: makeMoney(1000n), method }),
+        ]).pipe(Effect.flip);
+
+        expect(Predicate.isTagged(failure, "InvalidPricingStateError")).toBe(true);
+      }
+    }),
+  );
 
   it("classifies tenders through shared exhaustive helpers", () => {
     const external = Tender.External.make({
@@ -628,151 +622,163 @@ describe("Tender settlement", () => {
     ).toBe("upi");
   });
 
-  it("rejects negative tender amounts and currency mismatches", () => {
-    const receipt = Effect.runSync(snapshotFromState(simpleState(1000n)));
+  it.effect("rejects negative tender amounts and currency mismatches", () =>
+    Effect.gen(function* () {
+      const receipt = yield* snapshotFromState(simpleState(1000n));
 
-    const negative = Effect.runSync(
-      Tender.settle(receipt, [Tender.Cash.make({ id: "cash-1", amount: makeMoney(-1n) })]).pipe(
-        Effect.flip,
-      ),
-    );
+      const negative = yield* Tender.settle(receipt, [
+        Tender.Cash.make({ id: "cash-1", amount: makeMoney(-1n) }),
+      ]).pipe(Effect.flip);
 
-    expect(Predicate.isTagged(negative, "InvalidPricingStateError")).toBe(true);
+      expect(Predicate.isTagged(negative, "InvalidPricingStateError")).toBe(true);
 
-    const mismatch = Effect.runSync(
-      Tender.settle(receipt, [
+      const mismatch = yield* Tender.settle(receipt, [
         Tender.Card.make({ id: "card-1", amount: makeMoney(1000n, CAD) }),
-      ]).pipe(Effect.flip),
-    );
+      ]).pipe(Effect.flip);
 
-    expect(Predicate.isTagged(mismatch, "CurrencyMismatchError")).toBe(true);
-  });
+      expect(Predicate.isTagged(mismatch, "CurrencyMismatchError")).toBe(true);
+    }),
+  );
 
-  it("round-trips tender variants and settlements through Schema", () => {
-    const tenders: ReadonlyArray<Tender.Tender> = [
-      Tender.Cash.make({ id: "cash-1", amount: makeMoney(100n) }),
-      Tender.Card.make({ id: "card-1", amount: makeMoney(200n), reference: "auth-1" }),
-      Tender.GiftCard.make({ id: "gift-1", amount: makeMoney(300n), code: "gc-1" }),
-      Tender.StoreCredit.make({ id: "credit-1", amount: makeMoney(400n), accountId: "acct-1" }),
-      Tender.LoyaltyPoints.make({
-        id: "points-1",
-        amount: makeMoney(500n),
-        points: Count.each(50),
-        memberId: "member-1",
-      }),
-      Tender.External.make({ id: "external-1", amount: makeMoney(600n), method: "pix" }),
-      Tender.External.make({
-        id: "external-2",
-        amount: makeMoney(700n),
-        method: "lanka-qr",
-        category: "qr",
-        provider: "lanka-pay",
-        label: "Lanka QR",
-        reference: "qr-ref-1",
-        metadata: { terminal: "pos-1" },
-      }),
-    ];
+  it.effect("round-trips tender variants and settlements through Schema", () =>
+    Effect.gen(function* () {
+      const tenders: ReadonlyArray<Tender.Tender> = [
+        Tender.Cash.make({ id: "cash-1", amount: makeMoney(100n) }),
+        Tender.Card.make({ id: "card-1", amount: makeMoney(200n), reference: "auth-1" }),
+        Tender.GiftCard.make({ id: "gift-1", amount: makeMoney(300n), code: "gc-1" }),
+        Tender.StoreCredit.make({ id: "credit-1", amount: makeMoney(400n), accountId: "acct-1" }),
+        Tender.LoyaltyPoints.make({
+          id: "points-1",
+          amount: makeMoney(500n),
+          points: Count.each(50),
+          memberId: "member-1",
+        }),
+        Tender.External.make({ id: "external-1", amount: makeMoney(600n), method: "pix" }),
+        Tender.External.make({
+          id: "external-2",
+          amount: makeMoney(700n),
+          method: "lanka-qr",
+          category: "qr",
+          provider: "lanka-pay",
+          label: "Lanka QR",
+          reference: "qr-ref-1",
+          metadata: { terminal: "pos-1" },
+        }),
+      ];
 
-    const roundTrippedTenders = Array.map(tenders, (tender) => roundTrip(Tender.Tender, tender));
+      const roundTrippedTenders = Array.map(tenders, (tender) => roundTrip(Tender.Tender, tender));
 
-    expect(
-      Array.every(roundTrippedTenders, (tender, index) => Equal.equals(tender, tenders[index])),
-    ).toBe(true);
+      expect(
+        Array.every(roundTrippedTenders, (tender, index) => Equal.equals(tender, tenders[index])),
+      ).toBe(true);
 
-    const receipt = Effect.runSync(snapshotFromState(simpleState(1233n, CAD)));
+      const receipt = yield* snapshotFromState(simpleState(1233n, CAD));
 
-    const settlement = Effect.runSync(
-      Tender.settle(receipt, [Tender.Cash.make({ id: "cash-1", amount: makeMoney(2000n, CAD) })], {
-        rounding: [CashRounding.rule("cash", makeMoney(5n, CAD))],
-      }),
-    );
+      const settlement = yield* Tender.settle(
+        receipt,
+        [Tender.Cash.make({ id: "cash-1", amount: makeMoney(2000n, CAD) })],
+        {
+          rounding: [CashRounding.rule("cash", makeMoney(5n, CAD))],
+        },
+      );
 
-    expect(Equal.equals(roundTrip(Tender.Settlement, settlement), settlement)).toBe(true);
-  });
+      expect(Equal.equals(roundTrip(Tender.Settlement, settlement), settlement)).toBe(true);
+    }),
+  );
 });
 
 describe("Loyalty points", () => {
-  it("earns and redeems points through a Money per Point rate", () => {
-    const rate = Loyalty.LoyaltyRate.make(makeMoney(25n));
+  it.effect("earns and redeems points through a Money per Point rate", () =>
+    Effect.gen(function* () {
+      const rate = Loyalty.LoyaltyRate.make(makeMoney(25n));
 
-    expect(Rate.isRate(rate)).toBe(true);
+      expect(Rate.isRate(rate)).toBe(true);
 
-    const earned = Effect.runSync(Loyalty.earn(makeMoney(1000n), rate));
-    const basePoints = Quantity.toBase(earned);
+      const earned = yield* Loyalty.earn(makeMoney(1000n), rate);
+      const basePoints = Quantity.toBase(earned);
 
-    expect(basePoints.numerator).toBe(40n);
-    expect(basePoints.denominator).toBe(1n);
+      expect(basePoints.numerator).toBe(40n);
+      expect(basePoints.denominator).toBe(1n);
 
-    const redeemed = Effect.runSync(Loyalty.redeem(earned, rate));
+      const redeemed = yield* Loyalty.redeem(earned, rate);
 
-    expect(Money.equal(redeemed, makeMoney(1000n))).toBe(true);
+      expect(Money.equal(redeemed, makeMoney(1000n))).toBe(true);
 
-    const curried = Effect.runSync(makeMoney(1000n).pipe(Loyalty.earn(rate)));
+      const curried = yield* makeMoney(1000n).pipe(Loyalty.earn(rate));
 
-    expect(Equal.equals(curried, earned)).toBe(true);
-  });
+      expect(Equal.equals(curried, earned)).toBe(true);
+    }),
+  );
 
-  it("earns exact fractional points and rounds redemption values", () => {
-    const rate = Loyalty.LoyaltyRate.make(makeMoney(3n));
-    const earned = Effect.runSync(Loyalty.earn(makeMoney(103n), rate));
-    const basePoints = Quantity.toBase(earned);
+  it.effect("earns exact fractional points and rounds redemption values", () =>
+    Effect.gen(function* () {
+      const rate = Loyalty.LoyaltyRate.make(makeMoney(3n));
+      const earned = yield* Loyalty.earn(makeMoney(103n), rate);
+      const basePoints = Quantity.toBase(earned);
 
-    expect(basePoints.numerator).toBe(103n);
-    expect(basePoints.denominator).toBe(3n);
+      expect(basePoints.numerator).toBe(103n);
+      expect(basePoints.denominator).toBe(3n);
 
-    const halfPoint = Loyalty.points("1/2");
-    const defaultRedeem = Effect.runSync(Loyalty.redeem(halfPoint, rate));
-    const floorRedeem = Effect.runSync(Loyalty.redeem(halfPoint, rate, "floor"));
+      const halfPoint = Loyalty.points("1/2");
+      const defaultRedeem = yield* Loyalty.redeem(halfPoint, rate);
+      const floorRedeem = yield* Loyalty.redeem(halfPoint, rate, "floor");
 
-    expect(defaultRedeem.amount).toBe(2n);
-    expect(floorRedeem.amount).toBe(1n);
-  });
+      expect(defaultRedeem.amount).toBe(2n);
+      expect(floorRedeem.amount).toBe(1n);
+    }),
+  );
 
-  it("claws back points on refunds and clamps balances at zero", () => {
-    const rate = Loyalty.LoyaltyRate.make(makeMoney(100n));
-    const purchase = makeMoney(2000n);
-    const refund = makeMoney(800n);
+  it.effect("claws back points on refunds and clamps balances at zero", () =>
+    Effect.gen(function* () {
+      const rate = Loyalty.LoyaltyRate.make(makeMoney(100n));
+      const purchase = makeMoney(2000n);
+      const refund = makeMoney(800n);
 
-    const earned = Effect.runSync(Loyalty.earn(purchase, rate));
-    const clawed = Effect.runSync(Loyalty.clawback(refund, rate));
-    const alias = Effect.runSync(Loyalty.refundClawback(refund, rate));
-    const remaining = Effect.runSync(Loyalty.applyClawback(earned, refund, rate));
-    const full = Effect.runSync(Loyalty.applyClawback(earned, purchase, rate));
-    const over = Effect.runSync(Loyalty.applyClawback(earned, makeMoney(5000n), rate));
+      const earned = yield* Loyalty.earn(purchase, rate);
+      const clawed = yield* Loyalty.clawback(refund, rate);
+      const alias = yield* Loyalty.refundClawback(refund, rate);
+      const remaining = yield* Loyalty.applyClawback(earned, refund, rate);
+      const full = yield* Loyalty.applyClawback(earned, purchase, rate);
+      const over = yield* Loyalty.applyClawback(earned, makeMoney(5000n), rate);
 
-    expect(Quantity.toBase(earned).numerator).toBe(20n);
-    expect(Quantity.toBase(clawed).numerator).toBe(8n);
-    expect(Quantity.toBase(remaining).numerator).toBe(12n);
-    expect(Equal.equals(alias, clawed)).toBe(true);
-    expect(Quantity.isZero(full)).toBe(true);
-    expect(Quantity.isZero(over)).toBe(true);
-  });
+      expect(Quantity.toBase(earned).numerator).toBe(20n);
+      expect(Quantity.toBase(clawed).numerator).toBe(8n);
+      expect(Quantity.toBase(remaining).numerator).toBe(12n);
+      expect(Equal.equals(alias, clawed)).toBe(true);
+      expect(Quantity.isZero(full)).toBe(true);
+      expect(Quantity.isZero(over)).toBe(true);
+    }),
+  );
 
-  it("rejects negative amounts, non-positive rates, and currency mismatches", () => {
-    const rate = Loyalty.LoyaltyRate.make(makeMoney(25n));
-    const zeroRate = Loyalty.LoyaltyRate.make(makeMoney(0n));
+  it.effect("rejects negative amounts, non-positive rates, and currency mismatches", () =>
+    Effect.gen(function* () {
+      const rate = Loyalty.LoyaltyRate.make(makeMoney(25n));
+      const zeroRate = Loyalty.LoyaltyRate.make(makeMoney(0n));
 
-    const negativeSpend = Effect.runSync(Loyalty.earn(makeMoney(-1n), rate).pipe(Effect.flip));
+      const negativeSpend = yield* Loyalty.earn(makeMoney(-1n), rate).pipe(Effect.flip);
 
-    expect(Predicate.isTagged(negativeSpend, "InvalidPricingStateError")).toBe(true);
+      expect(Predicate.isTagged(negativeSpend, "InvalidPricingStateError")).toBe(true);
 
-    const negativePoints = Effect.runSync(Loyalty.redeem(Count.each("-1"), rate).pipe(Effect.flip));
+      const negativePoints = yield* Loyalty.redeem(Count.each("-1"), rate).pipe(Effect.flip);
 
-    expect(Predicate.isTagged(negativePoints, "InvalidPricingStateError")).toBe(true);
+      expect(Predicate.isTagged(negativePoints, "InvalidPricingStateError")).toBe(true);
 
-    const mismatch = Effect.runSync(Loyalty.earn(makeMoney(100n, CAD), rate).pipe(Effect.flip));
+      const mismatch = yield* Loyalty.earn(makeMoney(100n, CAD), rate).pipe(Effect.flip);
 
-    expect(Predicate.isTagged(mismatch, "CurrencyMismatchError")).toBe(true);
+      expect(Predicate.isTagged(mismatch, "CurrencyMismatchError")).toBe(true);
 
-    const zero = Effect.runSync(Loyalty.earn(makeMoney(100n), zeroRate).pipe(Effect.flip));
+      const zero = yield* Loyalty.earn(makeMoney(100n), zeroRate).pipe(Effect.flip);
 
-    expect(Predicate.isTagged(zero, "InvalidPricingStateError")).toBe(true);
-  });
+      expect(Predicate.isTagged(zero, "InvalidPricingStateError")).toBe(true);
+    }),
+  );
 });
 
 describe("Tender and loyalty property invariants", () => {
-  it("conserves settlement balance against grandTotal and cashRoundingDelta", () => {
-    runProperty(settlementCaseArb, (raw) =>
+  it.effect.prop(
+    "conserves settlement balance against grandTotal and cashRoundingDelta",
+    { raw: settlementCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const receipt = yield* buildReceipt(raw.receipt);
         const tenders = Array.map(raw.tenders, (tender, index) => makeTender(tender, index));
@@ -794,11 +800,13 @@ describe("Tender and loyalty property invariants", () => {
           Money.equal(settlement.totals.tax, receipt.totals.tax)
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-tender-loyalty" } },
+  );
 
-  it("never alters totals tax or gross for gift cards and store credit", () => {
-    runProperty(walletCaseArb, (raw) =>
+  it.effect.prop(
+    "never alters totals tax or gross for gift cards and store credit",
+    { raw: walletCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const receipt = yield* buildReceipt(raw.receipt);
 
@@ -822,11 +830,13 @@ describe("Tender and loyalty property invariants", () => {
           Equal.equals(settlement.totals, receipt.totals)
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-tender-loyalty" } },
+  );
 
-  it("round-trips earned points into the original spend through redeem", () => {
-    runProperty(loyaltyCaseArb, (raw) =>
+  it.effect.prop(
+    "round-trips earned points into the original spend through redeem",
+    { raw: loyaltyCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const rate = Loyalty.LoyaltyRate.make(makeMoney(raw.moneyPerPoint));
         const spend = makeMoney(raw.spend);
@@ -835,11 +845,13 @@ describe("Tender and loyalty property invariants", () => {
 
         return Quantity.isPositive(earned) && Money.equal(redeemed, spend) && Rate.isRate(rate);
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-tender-loyalty" } },
+  );
 
-  it("claws back earned points on refunds without going negative", () => {
-    runProperty(clawbackCaseArb, (raw) =>
+  it.effect.prop(
+    "claws back earned points on refunds without going negative",
+    { raw: clawbackCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const rate = Loyalty.LoyaltyRate.make(makeMoney(raw.moneyPerPoint));
         const purchase = makeMoney(raw.refund + raw.extra);
@@ -860,6 +872,6 @@ describe("Tender and loyalty property invariants", () => {
           Quantity.isZero(floor)
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-tender-loyalty" } },
+  );
 });

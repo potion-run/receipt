@@ -1,7 +1,7 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary is the pinned property-testing API
 import { USD } from "../../src/money/currencies/USD.ts";
 import * as Money from "../../src/money/Money.ts";
@@ -11,20 +11,6 @@ import * as Duration from "../../src/units/Duration.ts";
 
 const makeMoney = (amount: bigint): Money.Money<string> =>
   Effect.runSync(Money.make(USD, amount, 2));
-
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-subscription",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
 
 interface ProrationCase {
   readonly previousAmount: bigint;
@@ -87,8 +73,10 @@ const graduatedTiers = (value: GraduatedCase): ReadonlyArray<Subscription.UsageT
 ];
 
 describe("Subscription proration", () => {
-  it("charges the full period price when the entire cycle is used", () => {
-    runProperty(prorationCaseArb, (value) =>
+  it.effect.prop(
+    "charges the full period price when the entire cycle is used",
+    { value: prorationCaseArb },
+    ({ value }) =>
       Effect.gen(function* () {
         const previousPrice = makeMoney(value.previousAmount);
         const nextPrice = makeMoney(value.nextAmount);
@@ -110,11 +98,13 @@ describe("Subscription proration", () => {
           result.creditNote === undefined
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-subscription" } },
+  );
 
-  it("yields zero charge and full credit at zero usage", () => {
-    runProperty(prorationCaseArb, (value) =>
+  it.effect.prop(
+    "yields zero charge and full credit at zero usage",
+    { value: prorationCaseArb },
+    ({ value }) =>
       Effect.gen(function* () {
         const previousPrice = makeMoney(value.previousAmount);
         const nextPrice = makeMoney(value.nextAmount);
@@ -140,88 +130,84 @@ describe("Subscription proration", () => {
             : creditNote !== undefined && Money.equal(creditNote.amount, previousPrice))
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-subscription" } },
+  );
 
-  it("prorates mid-cycle upgrades and issues a credit note for downgrades", () => {
-    const period = Duration.days(30);
+  it.effect("prorates mid-cycle upgrades and issues a credit note for downgrades", () =>
+    Effect.gen(function* () {
+      const period = Duration.days(30);
 
-    const upgrade = Effect.runSync(
-      Subscription.prorate(
+      const upgrade = yield* Subscription.prorate(
         Subscription.ProrationInput.make({
           previousPrice: makeMoney(3000n),
           nextPrice: makeMoney(6000n),
           period,
           used: Duration.days(10),
         }),
-      ),
-    );
+      );
 
-    const downgrade = Effect.runSync(
-      Subscription.prorate(
+      const downgrade = yield* Subscription.prorate(
         Subscription.ProrationInput.make({
           previousPrice: makeMoney(6000n),
           nextPrice: makeMoney(3000n),
           period,
           used: Duration.days(10),
         }),
-      ),
-    );
+      );
 
-    expect(upgrade.credit.amount).toBe(2000n);
-    expect(upgrade.charge.amount).toBe(2000n);
-    expect(upgrade.netAmount.amount).toBe(0n);
-    expect(downgrade.credit.amount).toBe(4000n);
-    expect(downgrade.charge.amount).toBe(1000n);
-    expect(downgrade.netAmount.amount).toBe(-3000n);
-    expect(downgrade.creditNote?.amount.amount).toBe(4000n);
-  });
+      expect(upgrade.credit.amount).toBe(2000n);
+      expect(upgrade.charge.amount).toBe(2000n);
+      expect(upgrade.netAmount.amount).toBe(0n);
+      expect(downgrade.credit.amount).toBe(4000n);
+      expect(downgrade.charge.amount).toBe(1000n);
+      expect(downgrade.netAmount.amount).toBe(-3000n);
+      expect(downgrade.creditNote?.amount.amount).toBe(4000n);
+    }),
+  );
 
-  it("rejects invalid durations and negative prices", () => {
-    const period = Duration.hours(1);
+  it.effect("rejects invalid durations and negative prices", () =>
+    Effect.gen(function* () {
+      const period = Duration.hours(1);
 
-    const exceeds = Effect.runSync(
-      Subscription.prorate(
+      const exceeds = yield* Subscription.prorate(
         Subscription.ProrationInput.make({
           previousPrice: makeMoney(1000n),
           nextPrice: makeMoney(2000n),
           period,
           used: Duration.hours(2),
         }),
-      ).pipe(Effect.flip),
-    );
+      ).pipe(Effect.flip);
 
-    const negativePrice = Effect.runSync(
-      Subscription.prorate(
+      const negativePrice = yield* Subscription.prorate(
         Subscription.ProrationInput.make({
           previousPrice: makeMoney(-1n),
           nextPrice: makeMoney(2000n),
           period,
           used: Duration.minutes(30),
         }),
-      ).pipe(Effect.flip),
-    );
+      ).pipe(Effect.flip);
 
-    const wrongDimension = Effect.runSync(
-      Subscription.prorate(
+      const wrongDimension = yield* Subscription.prorate(
         Subscription.ProrationInput.make({
           previousPrice: makeMoney(1000n),
           nextPrice: makeMoney(2000n),
           period: Count.each(1),
           used: Duration.minutes(30),
         }),
-      ).pipe(Effect.flip),
-    );
+      ).pipe(Effect.flip);
 
-    expect(exceeds._tag).toBe("InvalidPricingStateError");
-    expect(negativePrice._tag).toBe("InvalidPricingStateError");
-    expect(wrongDimension._tag).toBe("InvalidPricingStateError");
-  });
+      expect(exceeds._tag).toBe("InvalidPricingStateError");
+      expect(negativePrice._tag).toBe("InvalidPricingStateError");
+      expect(wrongDimension._tag).toBe("InvalidPricingStateError");
+    }),
+  );
 });
 
 describe("Subscription usage tiers", () => {
-  it("keeps graduated usage pricing monotonically non-decreasing", () => {
-    runProperty(graduatedCaseArb, (value) =>
+  it.effect.prop(
+    "keeps graduated usage pricing monotonically non-decreasing",
+    { value: graduatedCaseArb },
+    ({ value }) =>
       Effect.gen(function* () {
         const tiers = graduatedTiers(value);
         const lowerUsage = Count.each(value.lowerUsage);
@@ -236,50 +222,46 @@ describe("Subscription usage tiers", () => {
 
         return yield* Money.lessThanOrEqual(lowerCharge, higherCharge);
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-subscription" } },
+  );
 
-  it("evaluates graduated, volume, and stairstep models", () => {
-    const tiers: ReadonlyArray<Subscription.UsageTier> = [
-      Subscription.UsageTier.make({
-        upTo: Count.each(10),
-        unitPrice: makeMoney(100n),
-        flatPrice: makeMoney(1000n),
-      }),
-      Subscription.UsageTier.make({
-        upTo: Count.each(50),
-        unitPrice: makeMoney(80n),
-        flatPrice: makeMoney(2500n),
-      }),
-      Subscription.UsageTier.make({
-        unitPrice: makeMoney(50n),
-        flatPrice: makeMoney(5000n),
-      }),
-    ];
+  it.effect("evaluates graduated, volume, and stairstep models", () =>
+    Effect.gen(function* () {
+      const tiers: ReadonlyArray<Subscription.UsageTier> = [
+        Subscription.UsageTier.make({
+          upTo: Count.each(10),
+          unitPrice: makeMoney(100n),
+          flatPrice: makeMoney(1000n),
+        }),
+        Subscription.UsageTier.make({
+          upTo: Count.each(50),
+          unitPrice: makeMoney(80n),
+          flatPrice: makeMoney(2500n),
+        }),
+        Subscription.UsageTier.make({
+          unitPrice: makeMoney(50n),
+          flatPrice: makeMoney(5000n),
+        }),
+      ];
 
-    const graduated = Effect.runSync(
-      Subscription.evaluateUsageTiers(Count.each(20), tiers, "graduated"),
-    );
+      const graduated = yield* Subscription.evaluateUsageTiers(Count.each(20), tiers, "graduated");
 
-    const volume = Effect.runSync(Subscription.evaluateUsageTiers(Count.each(20), tiers, "volume"));
+      const volume = yield* Subscription.evaluateUsageTiers(Count.each(20), tiers, "volume");
 
-    const stairstep = Effect.runSync(
-      Subscription.evaluateUsageTiers(Count.each(20), tiers, "stairstep"),
-    );
+      const stairstep = yield* Subscription.evaluateUsageTiers(Count.each(20), tiers, "stairstep");
 
-    const zeroUsage = Effect.runSync(
-      Subscription.evaluateUsageTiers(Count.each(0), tiers, "stairstep"),
-    );
+      const zeroUsage = yield* Subscription.evaluateUsageTiers(Count.each(0), tiers, "stairstep");
 
-    expect(graduated.amount).toBe(1800n);
-    expect(volume.amount).toBe(1600n);
-    expect(stairstep.amount).toBe(2500n);
-    expect(zeroUsage.amount).toBe(0n);
-  });
+      expect(graduated.amount).toBe(1800n);
+      expect(volume.amount).toBe(1600n);
+      expect(stairstep.amount).toBe(2500n);
+      expect(zeroUsage.amount).toBe(0n);
+    }),
+  );
 
-  it("rejects invalid tier definitions and uncovered usage", () => {
-    const unsorted = Effect.runSync(
-      Subscription.evaluateUsageTiers(
+  it.effect("rejects invalid tier definitions and uncovered usage", () =>
+    Effect.gen(function* () {
+      const unsorted = yield* Subscription.evaluateUsageTiers(
         Count.each(5),
         [
           Subscription.UsageTier.make({ upTo: Count.each(10), unitPrice: makeMoney(100n) }),
@@ -287,27 +269,23 @@ describe("Subscription usage tiers", () => {
           Subscription.UsageTier.make({ unitPrice: makeMoney(50n) }),
         ],
         "graduated",
-      ).pipe(Effect.flip),
-    );
+      ).pipe(Effect.flip);
 
-    const missingPrice = Effect.runSync(
-      Subscription.evaluateUsageTiers(
+      const missingPrice = yield* Subscription.evaluateUsageTiers(
         Count.each(5),
         [Subscription.UsageTier.make({ upTo: Count.each(10) })],
         "graduated",
-      ).pipe(Effect.flip),
-    );
+      ).pipe(Effect.flip);
 
-    const uncovered = Effect.runSync(
-      Subscription.evaluateUsageTiers(
+      const uncovered = yield* Subscription.evaluateUsageTiers(
         Count.each(11),
         [Subscription.UsageTier.make({ upTo: Count.each(10), unitPrice: makeMoney(100n) })],
         "volume",
-      ).pipe(Effect.flip),
-    );
+      ).pipe(Effect.flip);
 
-    expect(unsorted._tag).toBe("InvalidPricingStateError");
-    expect(missingPrice._tag).toBe("InvalidPricingStateError");
-    expect(uncovered._tag).toBe("InvalidPricingStateError");
-  });
+      expect(unsorted._tag).toBe("InvalidPricingStateError");
+      expect(missingPrice._tag).toBe("InvalidPricingStateError");
+      expect(uncovered._tag).toBe("InvalidPricingStateError");
+    }),
+  );
 });

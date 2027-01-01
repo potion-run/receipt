@@ -1,6 +1,7 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as BigDecimal from "effect/BigDecimal";
 import * as Context from "effect/Context";
-import { describe, expect, it } from "vitest";
 import * as Rounding from "../../src/money/Rounding.ts";
 
 describe("Rounding", () => {

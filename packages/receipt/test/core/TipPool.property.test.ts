@@ -1,8 +1,8 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary is the pinned property-testing API
 import type { RemainderStrategy } from "../../src/money/Allocate.ts";
 import { USD } from "../../src/money/currencies/USD.ts";
@@ -99,20 +99,6 @@ const zeroHourCaseArb = Arbitrary.filter(
     ),
 );
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-tip-pool",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
-
 const sumPayouts = (
   payouts: ReadonlyArray<TipPool.TipPayout>,
 ): Effect.Effect<Money.Money<string>, CurrencyMismatchError> =>
@@ -123,8 +109,10 @@ const sumPayouts = (
   );
 
 describe("TipPool distribution", () => {
-  it("sums payouts back to totalTips for every remainder strategy", () => {
-    runProperty(poolCaseArb, (value) =>
+  it.effect.prop(
+    "sums payouts back to totalTips for every remainder strategy",
+    { value: poolCaseArb },
+    ({ value }) =>
       Effect.gen(function* () {
         const total = money(value.total);
         const payouts = yield* TipPool.distribute(total, value.participants, value.strategy);
@@ -132,11 +120,13 @@ describe("TipPool distribution", () => {
 
         return Money.equal(sum, total) && payouts.length === value.participants.length;
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-tip-pool" } },
+  );
 
-  it("always pays zero to zero-hour participants", () => {
-    runProperty(zeroHourCaseArb, (value) =>
+  it.effect.prop(
+    "always pays zero to zero-hour participants",
+    { value: zeroHourCaseArb },
+    ({ value }) =>
       Effect.gen(function* () {
         const payouts = yield* TipPool.distribute(
           money(value.total),
@@ -157,120 +147,128 @@ describe("TipPool distribution", () => {
           );
         });
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-tip-pool" } },
+  );
 });
 
 describe("TipPool exact rational weights", () => {
-  it("allocates by exact hours and role weight products", () => {
-    const participants: ReadonlyArray<TipPool.PoolParticipant> = [
-      {
-        staffId: "alice",
-        role: "server",
-        hoursWorked: Duration.minutes(20),
-        weight: 1,
-      },
-      {
-        staffId: "bob",
-        role: "bartender",
-        hoursWorked: Duration.hours(1),
-        weight: 1,
-      },
-    ];
+  it.effect("allocates by exact hours and role weight products", () =>
+    Effect.gen(function* () {
+      const participants: ReadonlyArray<TipPool.PoolParticipant> = [
+        {
+          staffId: "alice",
+          role: "server",
+          hoursWorked: Duration.minutes(20),
+          weight: 1,
+        },
+        {
+          staffId: "bob",
+          role: "bartender",
+          hoursWorked: Duration.hours(1),
+          weight: 1,
+        },
+      ];
 
-    const payouts = Effect.runSync(TipPool.distribute(money(1000n), participants));
-    const sum = Effect.runSync(sumPayouts(payouts));
+      const payouts = yield* TipPool.distribute(money(1000n), participants);
+      const sum = yield* sumPayouts(payouts);
 
-    expect(Array.map(payouts, (payout) => payout.amount.amount)).toEqual([250n, 750n]);
-    expect(Money.equal(sum, money(1000n))).toBe(true);
-  });
+      expect(Array.map(payouts, (payout) => payout.amount.amount)).toEqual([250n, 750n]);
+      expect(Money.equal(sum, money(1000n))).toBe(true);
+    }),
+  );
 
-  it("balances hours worked against role weights", () => {
-    const participants: ReadonlyArray<TipPool.PoolParticipant> = [
-      {
-        staffId: "alice",
-        role: "server",
-        hoursWorked: Duration.hours(1),
-        weight: 2,
-      },
-      {
-        staffId: "bob",
-        role: "support",
-        hoursWorked: Duration.hours(2),
-        weight: 1,
-      },
-    ];
+  it.effect("balances hours worked against role weights", () =>
+    Effect.gen(function* () {
+      const participants: ReadonlyArray<TipPool.PoolParticipant> = [
+        {
+          staffId: "alice",
+          role: "server",
+          hoursWorked: Duration.hours(1),
+          weight: 2,
+        },
+        {
+          staffId: "bob",
+          role: "support",
+          hoursWorked: Duration.hours(2),
+          weight: 1,
+        },
+      ];
 
-    const payouts = Effect.runSync(TipPool.distribute(money(1001n), participants, "highest-value"));
+      const payouts = yield* TipPool.distribute(money(1001n), participants, "highest-value");
 
-    expect(Array.map(payouts, (payout) => payout.amount.amount)).toEqual([501n, 500n]);
-    expect(Money.equal(Effect.runSync(sumPayouts(payouts)), money(1001n))).toBe(true);
-  });
+      expect(Array.map(payouts, (payout) => payout.amount.amount)).toEqual([501n, 500n]);
+      const payoutTotal = yield* sumPayouts(payouts);
 
-  it("pays zero-hour participants zero while distributing the remainder", () => {
-    const participants: ReadonlyArray<TipPool.PoolParticipant> = [
-      {
-        staffId: "alice",
-        role: "server",
-        hoursWorked: Duration.hours(3),
-        weight: 1,
-      },
-      {
-        staffId: "zero",
-        role: "host",
-        hoursWorked: Duration.hours(0),
-        weight: 10,
-      },
-    ];
+      expect(Money.equal(payoutTotal, money(1001n))).toBe(true);
+    }),
+  );
 
-    const payouts = Effect.runSync(TipPool.distribute(money(999n), participants, "last"));
+  it.effect("pays zero-hour participants zero while distributing the remainder", () =>
+    Effect.gen(function* () {
+      const participants: ReadonlyArray<TipPool.PoolParticipant> = [
+        {
+          staffId: "alice",
+          role: "server",
+          hoursWorked: Duration.hours(3),
+          weight: 1,
+        },
+        {
+          staffId: "zero",
+          role: "host",
+          hoursWorked: Duration.hours(0),
+          weight: 10,
+        },
+      ];
 
-    expect(payouts[0]?.amount.amount).toBe(999n);
-    expect(payouts[1]?.amount.amount).toBe(0n);
-  });
+      const payouts = yield* TipPool.distribute(money(999n), participants, "last");
 
-  it("rejects empty pools and invalid participant weights", () => {
-    const empty = Effect.runSync(TipPool.distribute(money(500n), []).pipe(Effect.flip));
+      expect(payouts[0]?.amount.amount).toBe(999n);
+      expect(payouts[1]?.amount.amount).toBe(0n);
+    }),
+  );
 
-    const negativeWeight = Effect.runSync(
-      TipPool.distribute(money(500n), [
+  it.effect("rejects empty pools and invalid participant weights", () =>
+    Effect.gen(function* () {
+      const empty = yield* TipPool.distribute(money(500n), []).pipe(Effect.flip);
+
+      const negativeWeight = yield* TipPool.distribute(money(500n), [
         {
           staffId: "alice",
           role: "server",
           hoursWorked: Duration.hours(1),
           weight: -1,
         },
-      ]).pipe(Effect.flip),
-    );
+      ]).pipe(Effect.flip);
 
-    const negativeHours = Effect.runSync(
-      TipPool.distribute(money(500n), [
+      const negativeHours = yield* TipPool.distribute(money(500n), [
         {
           staffId: "alice",
           role: "server",
           hoursWorked: Duration.hours(-1),
           weight: 1,
         },
-      ]).pipe(Effect.flip),
-    );
+      ]).pipe(Effect.flip);
 
-    expect(empty._tag).toBe("InvalidPricingStateError");
-    expect(negativeWeight._tag).toBe("InvalidPricingStateError");
-    expect(negativeHours._tag).toBe("InvalidPricingStateError");
-  });
+      expect(empty._tag).toBe("InvalidPricingStateError");
+      expect(negativeWeight._tag).toBe("InvalidPricingStateError");
+      expect(negativeHours._tag).toBe("InvalidPricingStateError");
+    }),
+  );
 
-  it("returns zero payouts when total tips and all weights are zero", () => {
-    const participants: ReadonlyArray<TipPool.PoolParticipant> = [
-      {
-        staffId: "alice",
-        role: "server",
-        hoursWorked: Duration.hours(0),
-        weight: 1,
-      },
-    ];
+  it.effect("returns zero payouts when total tips and all weights are zero", () =>
+    Effect.gen(function* () {
+      const participants: ReadonlyArray<TipPool.PoolParticipant> = [
+        {
+          staffId: "alice",
+          role: "server",
+          hoursWorked: Duration.hours(0),
+          weight: 1,
+        },
+      ];
 
-    const payouts = Effect.runSync(TipPool.distribute(money(0n), participants));
+      const payouts = yield* TipPool.distribute(money(0n), participants);
 
-    expect(payouts[0]?.amount.amount).toBe(0n);
-  });
+      expect(payouts[0]?.amount.amount).toBe(0n);
+    }),
+  );
 });

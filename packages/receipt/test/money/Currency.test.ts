@@ -1,3 +1,5 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -5,7 +7,6 @@ import * as Hash from "effect/Hash";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import { BHD } from "../../src/money/currencies/BHD.ts";
 import { EUR } from "../../src/money/currencies/EUR.ts";
 import { GBP } from "../../src/money/currencies/GBP.ts";
@@ -50,25 +51,25 @@ describe("Currency", () => {
     expect(Hash.hash(a)).toBe(Hash.hash(b));
   });
 
-  it("decodes and encodes values through Schema", () => {
-    const decoded = Effect.runSync(
-      Schema.decodeEffect(Currency.Schema)({
+  it.effect("decodes and encodes values through Schema", () =>
+    Effect.gen(function* () {
+      const decoded = yield* Schema.decodeEffect(Currency.Schema)({
         code: "USD",
         base: 10n,
         exponent: 2,
-      }),
-    );
+      });
 
-    const expected = Currency.make("USD", 10n, 2);
-    expect(Equal.equals(decoded, expected)).toBe(true);
-    expect(Currency.isCurrency(decoded)).toBe(true);
-    const encoded = Effect.runSync(Schema.encodeEffect(Currency.Schema)(expected));
-    expect(encoded).toEqual({
-      code: "USD",
-      base: 10n,
-      exponent: 2,
-    });
-  });
+      const expected = Currency.make("USD", 10n, 2);
+      expect(Equal.equals(decoded, expected)).toBe(true);
+      expect(Currency.isCurrency(decoded)).toBe(true);
+      const encoded = yield* Schema.encodeEffect(Currency.Schema)(expected);
+      expect(encoded).toEqual({
+        code: "USD",
+        base: 10n,
+        exponent: 2,
+      });
+    }),
+  );
 
   it("rejects invalid encoded values", () => {
     const invalidCode = Schema.decodeOption(Currency.Schema)({

@@ -1,3 +1,4 @@
+import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Rational is pinned by the workspace catalog for exact unit arithmetic
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -5,7 +6,6 @@ import * as Hash from "effect/Hash";
 import * as Predicate from "effect/Predicate";
 import * as Rational from "effect/Rational";
 import * as Schema from "effect/Schema";
-import { describe, expect, expectTypeOf, it } from "vitest";
 import * as Count from "../../src/units/Count.ts";
 import * as Duration from "../../src/units/Duration.ts";
 import * as Length from "../../src/units/Length.ts";
@@ -176,38 +176,40 @@ describe("SI and imperial conversions", () => {
 });
 
 describe("Quantity Schema", () => {
-  it("round-trips quantities through Schema preserves equality and unit metadata", () => {
-    const quantity = Mass.kg("1.35");
-    const encoded = quantity.pipe(Schema.encodeEffect(Quantity.Schema), Effect.runSync);
+  it.effect("round-trips quantities through Schema preserves equality and unit metadata", () =>
+    Effect.gen(function* () {
+      const quantity = Mass.kg("1.35");
+      const encoded = yield* Schema.encodeEffect(Quantity.Schema)(quantity);
 
-    expect(encoded).toEqual({
-      unit: {
-        dimension: "Mass",
-        symbol: "kg",
-        factor: { numerator: 1000n, denominator: 1n },
-      },
-      value: { numerator: 27n, denominator: 20n },
-    });
-
-    const decoded = Effect.runSync(Schema.decodeEffect(Quantity.Schema)(encoded));
-
-    expect(Quantity.isQuantity(decoded)).toBe(true);
-    expect(Equal.equals(decoded, quantity)).toBe(true);
-    expect(decoded.unit.symbol).toBe("kg");
-
-    const invalid = Effect.runSyncExit(
-      Schema.decodeEffect(Quantity.Schema)({
+      expect(encoded).toEqual({
         unit: {
           dimension: "Mass",
           symbol: "kg",
           factor: { numerator: 1000n, denominator: 1n },
         },
-        value: { numerator: 1n, denominator: 0n },
-      }),
-    );
+        value: { numerator: 27n, denominator: 20n },
+      });
 
-    expect(Predicate.isTagged(invalid, "Failure")).toBe(true);
-  });
+      const decoded = yield* Schema.decodeEffect(Quantity.Schema)(encoded);
+
+      expect(Quantity.isQuantity(decoded)).toBe(true);
+      expect(Equal.equals(decoded, quantity)).toBe(true);
+      expect(decoded.unit.symbol).toBe("kg");
+
+      const invalid = yield* Effect.exit(
+        Schema.decodeEffect(Quantity.Schema)({
+          unit: {
+            dimension: "Mass",
+            symbol: "kg",
+            factor: { numerator: 1000n, denominator: 1n },
+          },
+          value: { numerator: 1n, denominator: 0n },
+        }),
+      );
+
+      expect(Predicate.isTagged(invalid, "Failure")).toBe(true);
+    }),
+  );
 });
 
 describe("Quantity dimensional safety", () => {

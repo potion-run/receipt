@@ -1,7 +1,8 @@
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import assert from "node:assert/strict";
+import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import { describe, expect, it } from "vitest";
 import * as Discount from "../../src/Discount.ts";
 import * as Fee from "../../src/Fee.ts";
 import * as Ledger from "../../src/Ledger.ts";
@@ -35,39 +36,49 @@ const makeState = (): Model.PricingState =>
   });
 
 describe("Fee rules", () => {
-  it("adds a fixed fee with taxability and discountability flags", () => {
-    const result = Effect.runSync(
-      Fee.fixed(makeMoney(USD, 250n), "Service fee", true, false, "fee-1")(makeState()),
-    );
+  it.effect("adds a fixed fee with taxability and discountability flags", () =>
+    Effect.gen(function* () {
+      const result = yield* Fee.fixed(
+        makeMoney(USD, 250n),
+        "Service fee",
+        true,
+        false,
+        "fee-1",
+      )(makeState());
 
-    expect(result.fees.length).toBe(1);
-    expect(result.fees[0].id).toBe("fee-1");
-    expect(result.fees[0].name).toBe("Service fee");
-    expect(result.fees[0].amount.amount).toBe(250n);
-    expect(result.fees[0].isTaxable).toBe(true);
-    expect(result.fees[0].isDiscountable).toBe(false);
-    expect(Effect.runSync(Ledger.fees(result)).amount).toBe(250n);
-  });
+      expect(result.fees.length).toBe(1);
+      expect(result.fees[0].id).toBe("fee-1");
+      expect(result.fees[0].name).toBe("Service fee");
+      expect(result.fees[0].amount.amount).toBe(250n);
+      expect(result.fees[0].isTaxable).toBe(true);
+      expect(result.fees[0].isDiscountable).toBe(false);
+      expect((yield* Ledger.fees(result)).amount).toBe(250n);
+    }),
+  );
 
-  it("adds a percent fee on the discounted subtotal", () => {
-    const discounted = Effect.runSync(Discount.orderPercent(10, "Sale", "sale")(makeState()));
-    const result = Effect.runSync(Fee.percent(15, "Gratuity", false, true, "fee-p")(discounted));
+  it.effect("adds a percent fee on the discounted subtotal", () =>
+    Effect.gen(function* () {
+      const discounted = yield* Discount.orderPercent(10, "Sale", "sale")(makeState());
+      const result = yield* Fee.percent(15, "Gratuity", false, true, "fee-p")(discounted);
 
-    expect(result.fees.length).toBe(1);
-    expect(result.fees[0].amount.amount).toBe(135n);
-    expect(result.fees[0].isTaxable).toBe(false);
-    expect(result.fees[0].isDiscountable).toBe(true);
-  });
+      expect(result.fees.length).toBe(1);
+      expect(result.fees[0].amount.amount).toBe(135n);
+      expect(result.fees[0].isTaxable).toBe(false);
+      expect(result.fees[0].isDiscountable).toBe(true);
+    }),
+  );
 
-  it("supports service charge helpers with taxable defaults", () => {
-    const result = Effect.runSync(Fee.serviceCharge(10)(makeState()));
+  it.effect("supports service charge helpers with taxable defaults", () =>
+    Effect.gen(function* () {
+      const result = yield* Fee.serviceCharge(10)(makeState());
 
-    expect(result.fees.length).toBe(1);
-    expect(result.fees[0].name).toBe("Service charge");
-    expect(result.fees[0].amount.amount).toBe(100n);
-    expect(result.fees[0].isTaxable).toBe(true);
-    expect(result.fees[0].isDiscountable).toBe(false);
-  });
+      expect(result.fees.length).toBe(1);
+      expect(result.fees[0].name).toBe("Service charge");
+      expect(result.fees[0].amount.amount).toBe(100n);
+      expect(result.fees[0].isTaxable).toBe(true);
+      expect(result.fees[0].isDiscountable).toBe(false);
+    }),
+  );
 
   it("rejects fees in a mismatched currency", () => {
     const error = Fee.fixed(makeMoney(EUR, 100n))(makeState()).pipe(Effect.flip, Effect.runSync);

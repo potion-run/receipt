@@ -1,12 +1,12 @@
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary is the pinned property-testing API
 import assert from "node:assert/strict";
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Gs1 from "../../src/barcode/Gs1.ts";
 import * as BarcodeScan from "../../src/BarcodeScan.ts";
 import * as Model from "../../src/Model.ts";
@@ -20,20 +20,6 @@ import * as Quantity from "../../src/units/Quantity.ts";
 const run = <A, E>(effect: Effect.Effect<A, E>): A => effect.pipe(Effect.runSync);
 
 const runError = <A, E>(effect: Effect.Effect<A, E>): E => effect.pipe(Effect.flip, Effect.runSync);
-
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 30,
-      seed: "recipt-barcode-scan",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
 
 const isoDate = (date: DateTime.Utc): string => DateTime.formatIsoDateUtc(date);
 
@@ -441,36 +427,38 @@ describe("tare deduction", () => {
     expect(Equal.equals(clamped, Mass.g(0))).toBe(true);
   });
 
-  it("preserves exact arithmetic for rational masses over 30 generated pairs", () => {
-    const nonNegative = Arbitrary.schema(
-      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100000 })),
-    );
+  const nonNegative = Arbitrary.schema(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100000 })),
+  );
 
-    const denominator = Arbitrary.schema(
-      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 97 })),
-    );
+  const denominator = Arbitrary.schema(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 97 })),
+  );
 
-    const pairArbitrary = Arbitrary.map(
-      Arbitrary.all([nonNegative, nonNegative, denominator]),
-      ([first, second, divisor]) => {
-        const low = Math.min(first, second);
-        const high = Math.max(first, second);
+  const pairArbitrary = Arbitrary.map(
+    Arbitrary.all([nonNegative, nonNegative, denominator]),
+    ([first, second, divisor]) => {
+      const low = Math.min(first, second);
+      const high = Math.max(first, second);
 
-        return {
-          gross: Mass.g(`${high}/${divisor}`),
-          tare: Mass.g(`${low}/${divisor}`),
-        };
-      },
-    );
+      return {
+        gross: Mass.g(`${high}/${divisor}`),
+        tare: Mass.g(`${low}/${divisor}`),
+      };
+    },
+  );
 
-    runProperty(pairArbitrary, (pair) =>
+  it.effect.prop(
+    "preserves exact arithmetic for rational masses over 30 generated pairs",
+    { pair: pairArbitrary },
+    ({ pair }) =>
       Effect.gen(function* () {
         const net = yield* BarcodeScan.applyTare(pair.gross, pair.tare);
 
         return Equal.equals(Quantity.add(net, pair.tare), pair.gross);
       }),
-    );
-  });
+    { arbitrary: { runs: 30, seed: "recipt-barcode-scan" } },
+  );
 });
 
 describe("trade item line construction", () => {

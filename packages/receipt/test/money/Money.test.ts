@@ -1,3 +1,5 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 // SAFETY: @effect-diagnostics unstableApiUsage:off - effect/Rational is pinned by the workspace catalog for exact monetary arithmetic
 import * as BigDecimal from "effect/BigDecimal";
 import * as Effect from "effect/Effect";
@@ -7,7 +9,6 @@ import * as Hash from "effect/Hash";
 import * as Predicate from "effect/Predicate";
 import * as Rational from "effect/Rational";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Currency from "../../src/money/Currency.ts";
 import * as Money from "../../src/money/Money.ts";
 import * as Rounding from "../../src/money/Rounding.ts";
@@ -46,40 +47,45 @@ describe("Money constructors and representation", () => {
     });
   });
 
-  it("creates values from minor units and zero for decimal, zero-decimal, three-decimal, and non-decimal currencies", () => {
-    const usdMoney = Effect.runSync(Money.fromMinorUnits(usd, 1050n));
-    const jpyMoney = Effect.runSync(Money.fromMinorUnits(jpy, 1000n));
-    const kwdMoney = Effect.runSync(Money.fromMinorUnits(kwd, 1234n));
-    const mgaMoney = Effect.runSync(Money.fromMinorUnits(mga, 13n));
-    expect(usdMoney.scale).toBe(2);
-    expect(jpyMoney.scale).toBe(0);
-    expect(kwdMoney.scale).toBe(3);
-    expect(mgaMoney.scale).toBe(1);
-    expect(mgaMoney.currency.base).toBe(5n);
-    expect(Effect.runSync(Money.zero(usd))).toMatchObject({ amount: 0n, scale: 2 });
-    expect(Effect.runSync(Money.zero(jpy))).toMatchObject({ amount: 0n, scale: 0 });
-    expect(Effect.runSync(Money.zero(kwd))).toMatchObject({ amount: 0n, scale: 3 });
-  });
+  it.effect(
+    "creates values from minor units and zero for decimal, zero-decimal, three-decimal, and non-decimal currencies",
+    () =>
+      Effect.gen(function* () {
+        const usdMoney = yield* Money.fromMinorUnits(usd, 1050n);
+        const jpyMoney = yield* Money.fromMinorUnits(jpy, 1000n);
+        const kwdMoney = yield* Money.fromMinorUnits(kwd, 1234n);
+        const mgaMoney = yield* Money.fromMinorUnits(mga, 13n);
+        expect(usdMoney.scale).toBe(2);
+        expect(jpyMoney.scale).toBe(0);
+        expect(kwdMoney.scale).toBe(3);
+        expect(mgaMoney.scale).toBe(1);
+        expect(mgaMoney.currency.base).toBe(5n);
+        const zeroUsd = yield* Money.zero(usd);
+        const zeroJpy = yield* Money.zero(jpy);
+        const zeroKwd = yield* Money.zero(kwd);
+        expect(zeroUsd).toMatchObject({ amount: 0n, scale: 2 });
+        expect(zeroJpy).toMatchObject({ amount: 0n, scale: 0 });
+        expect(zeroKwd).toMatchObject({ amount: 0n, scale: 3 });
+      }),
+  );
 
-  it("creates values from BigDecimal including non-decimal currencies", () => {
-    const usdMoney = Effect.runSync(
-      Money.fromBigDecimal(usd, BigDecimal.fromStringUnsafe("10.50")),
-    );
+  it.effect("creates values from BigDecimal including non-decimal currencies", () =>
+    Effect.gen(function* () {
+      const usdMoney = yield* Money.fromBigDecimal(usd, BigDecimal.fromStringUnsafe("10.50"));
 
-    const jpyMoney = Effect.runSync(Money.fromBigDecimal(jpy, BigDecimal.fromStringUnsafe("100")));
+      const jpyMoney = yield* Money.fromBigDecimal(jpy, BigDecimal.fromStringUnsafe("100"));
 
-    const kwdMoney = Effect.runSync(
-      Money.fromBigDecimal(kwd, BigDecimal.fromStringUnsafe("1.234")),
-    );
+      const kwdMoney = yield* Money.fromBigDecimal(kwd, BigDecimal.fromStringUnsafe("1.234"));
 
-    const mgaMoney = Effect.runSync(Money.fromBigDecimal(mga, BigDecimal.fromStringUnsafe("2.6")));
-    const expanded = Effect.runSync(Money.fromBigDecimal(usd, BigDecimal.make(1n, -2)));
-    expect(usdMoney).toMatchObject({ amount: 1050n, scale: 2 });
-    expect(jpyMoney).toMatchObject({ amount: 100n, scale: 0 });
-    expect(kwdMoney).toMatchObject({ amount: 1234n, scale: 3 });
-    expect(mgaMoney).toMatchObject({ amount: 13n, scale: 1 });
-    expect(expanded).toMatchObject({ amount: 100n, scale: 0 });
-  });
+      const mgaMoney = yield* Money.fromBigDecimal(mga, BigDecimal.fromStringUnsafe("2.6"));
+      const expanded = yield* Money.fromBigDecimal(usd, BigDecimal.make(1n, -2));
+      expect(usdMoney).toMatchObject({ amount: 1050n, scale: 2 });
+      expect(jpyMoney).toMatchObject({ amount: 100n, scale: 0 });
+      expect(kwdMoney).toMatchObject({ amount: 1234n, scale: 3 });
+      expect(mgaMoney).toMatchObject({ amount: 13n, scale: 1 });
+      expect(expanded).toMatchObject({ amount: 100n, scale: 0 });
+    }),
+  );
 
   it("rejects invalid scales and non-representable decimal amounts with tagged errors", () => {
     const negativeScale = Money.make(usd, 1n, -1).pipe(Effect.flip, Effect.runSync);
@@ -98,65 +104,73 @@ describe("Money constructors and representation", () => {
     expect(nonRepresentable).toHaveProperty("amount", "0.1");
   });
 
-  it("formats decimal, zero-decimal, three-decimal, and non-decimal values", () => {
-    const usdMoney = makeMoney(usd, 1050n);
-    const negative = makeMoney(usd, -1n);
-    const jpyMoney = makeMoney(jpy, 100n);
-    const kwdMoney = makeMoney(kwd, 1234n);
-    const mgaMoney = makeMoney(mga, 13n);
-    expect(Effect.runSync(Money.toDecimal(usdMoney))).toBe("10.50");
-    expect(Effect.runSync(Money.toDecimal(negative))).toBe("-0.01");
-    expect(Effect.runSync(Money.toDecimal(jpyMoney))).toBe("100");
-    expect(Effect.runSync(Money.toDecimal(kwdMoney))).toBe("1.234");
-    expect(Money.toUnits(usdMoney)).toEqual([10n, 50n]);
-    expect(Money.toUnits(jpyMoney)).toEqual([100n, 0n]);
-    expect(Money.toUnits(kwdMoney)).toEqual([1n, 234n]);
-    expect(Money.toUnits(mgaMoney)).toEqual([2n, 3n]);
-    const nonDecimalError = Money.toDecimal(mgaMoney).pipe(Effect.flip, Effect.runSync);
-    expect(nonDecimalError._tag).toBe("InvalidAmountError");
-    expect(nonDecimalError.amount).toBe("13");
-  });
+  it.effect("formats decimal, zero-decimal, three-decimal, and non-decimal values", () =>
+    Effect.gen(function* () {
+      const usdMoney = makeMoney(usd, 1050n);
+      const negative = makeMoney(usd, -1n);
+      const jpyMoney = makeMoney(jpy, 100n);
+      const kwdMoney = makeMoney(kwd, 1234n);
+      const mgaMoney = makeMoney(mga, 13n);
+      const usdDecimal = yield* Money.toDecimal(usdMoney);
+      const negativeDecimal = yield* Money.toDecimal(negative);
+      const jpyDecimal = yield* Money.toDecimal(jpyMoney);
+      const kwdDecimal = yield* Money.toDecimal(kwdMoney);
+      expect(usdDecimal).toBe("10.50");
+      expect(negativeDecimal).toBe("-0.01");
+      expect(jpyDecimal).toBe("100");
+      expect(kwdDecimal).toBe("1.234");
+      expect(Money.toUnits(usdMoney)).toEqual([10n, 50n]);
+      expect(Money.toUnits(jpyMoney)).toEqual([100n, 0n]);
+      expect(Money.toUnits(kwdMoney)).toEqual([1n, 234n]);
+      expect(Money.toUnits(mgaMoney)).toEqual([2n, 3n]);
+      const nonDecimalError = yield* Money.toDecimal(mgaMoney).pipe(Effect.flip);
+      expect(nonDecimalError._tag).toBe("InvalidAmountError");
+      expect(nonDecimalError.amount).toBe("13");
+    }),
+  );
 });
 
 describe("Money scale operations", () => {
-  it("normalizes scales to the maximum scale", () => {
-    const low = makeMoney(usd, 100n, 2);
-    const high = makeMoney(usd, 1000n, 3);
-    const normalized = Effect.runSync(Money.normalizeScale([low, high]));
-    expect(Money.toSnapshot(normalized[0])).toMatchObject({ amount: 1000n, scale: 3 });
-    expect(Money.toSnapshot(normalized[1])).toMatchObject({ amount: 1000n, scale: 3 });
+  it.effect("normalizes scales to the maximum scale", () =>
+    Effect.gen(function* () {
+      const low = makeMoney(usd, 100n, 2);
+      const high = makeMoney(usd, 1000n, 3);
+      const normalized = yield* Money.normalizeScale([low, high]);
+      expect(Money.toSnapshot(normalized[0])).toMatchObject({ amount: 1000n, scale: 3 });
+      expect(Money.toSnapshot(normalized[1])).toMatchObject({ amount: 1000n, scale: 3 });
 
-    const error = Money.normalizeScale([makeMoney(usd, 1n), makeMoney(eur, 1n)]).pipe(
-      Effect.flip,
-      Effect.runSync,
-    );
+      const error = yield* Effect.flip(
+        Money.normalizeScale([makeMoney(usd, 1n), makeMoney(eur, 1n)]),
+      );
 
-    expect(error._tag).toBe("CurrencyMismatchError");
-    expect(error.expected).toBe("USD");
-    expect(error.actual).toBe("EUR");
-  });
+      expect(error._tag).toBe("CurrencyMismatchError");
+      expect(error.expected).toBe("USD");
+      expect(error.actual).toBe("EUR");
+    }),
+  );
 
-  it("transforms scales exactly upward and with rounding downward", () => {
-    const money = makeMoney(usd, 1050n, 2);
-    const up = Effect.runSync(Money.transformScale(money, 4));
-    const down = Effect.runSync(Money.transformScale(up, 2));
-    expect(Money.toSnapshot(up)).toMatchObject({ amount: 105000n, scale: 4 });
-    expect(Money.toSnapshot(down)).toMatchObject({ amount: 1050n, scale: 2 });
-    const tie = makeMoney(usd, 25n, 2);
-    expect(Money.toSnapshot(Effect.runSync(Money.transformScale(tie, 1)))).toMatchObject({
-      amount: 2n,
-      scale: 1,
-    });
-    expect(
-      Money.toSnapshot(Effect.runSync(Money.transformScale(tie, 1, "half-ceil"))),
-    ).toMatchObject({
-      amount: 3n,
-      scale: 1,
-    });
-    expect(Money.transformScale(money, -1).pipe(Effect.flip, Effect.runSync)._tag).toBe(
-      "InvalidScaleError",
-    );
-  });
+  it.effect("transforms scales exactly upward and with rounding downward", () =>
+    Effect.gen(function* () {
+      const money = makeMoney(usd, 1050n, 2);
+      const up = yield* Money.transformScale(money, 4);
+      const down = yield* Money.transformScale(up, 2);
+      expect(Money.toSnapshot(up)).toMatchObject({ amount: 105000n, scale: 4 });
+      expect(Money.toSnapshot(down)).toMatchObject({ amount: 1050n, scale: 2 });
+      const tie = makeMoney(usd, 25n, 2);
+      const tieHalfEven = yield* Money.transformScale(tie, 1);
+      const tieHalfCeil = yield* Money.transformScale(tie, 1, "half-ceil");
+      expect(Money.toSnapshot(tieHalfEven)).toMatchObject({
+        amount: 2n,
+        scale: 1,
+      });
+      expect(Money.toSnapshot(tieHalfCeil)).toMatchObject({
+        amount: 3n,
+        scale: 1,
+      });
+      const invalidScale = yield* Effect.flip(Money.transformScale(money, -1));
+      expect(invalidScale._tag).toBe("InvalidScaleError");
+    }),
+  );
 
   it("trims scales to the currency exponent and preserves monetary equivalence", () => {
     const trailing = makeMoney(usd, 55550n, 4);
@@ -173,26 +187,30 @@ describe("Money scale operations", () => {
 });
 
 describe("Money arithmetic", () => {
-  it("adds and subtracts with scale normalization and dual signatures", () => {
-    const left = makeMoney(usd, 1000n, 2);
-    const right = makeMoney(usd, 105n, 3);
-    const sum = Effect.runSync(Money.add(left, right));
-    expect(Money.toSnapshot(sum)).toMatchObject({ amount: 10105n, scale: 3 });
-    const pipedSum = Effect.runSync(pipe(left, Money.add(right)));
-    expect(Equal.equals(sum, pipedSum)).toBe(true);
-    const difference = Effect.runSync(Money.subtract(sum, right));
-    expect(Money.toSnapshot(difference)).toMatchObject({ amount: 10000n, scale: 3 });
-    const pipedDifference = Effect.runSync(pipe(sum, Money.subtract(right)));
-    expect(Equal.equals(difference, pipedDifference)).toBe(true);
-  });
+  it.effect("adds and subtracts with scale normalization and dual signatures", () =>
+    Effect.gen(function* () {
+      const left = makeMoney(usd, 1000n, 2);
+      const right = makeMoney(usd, 105n, 3);
+      const sum = yield* Money.add(left, right);
+      expect(Money.toSnapshot(sum)).toMatchObject({ amount: 10105n, scale: 3 });
+      const pipedSum = yield* pipe(left, Money.add(right));
+      expect(Equal.equals(sum, pipedSum)).toBe(true);
+      const difference = yield* Money.subtract(sum, right);
+      expect(Money.toSnapshot(difference)).toMatchObject({ amount: 10000n, scale: 3 });
+      const pipedDifference = yield* pipe(sum, Money.subtract(right));
+      expect(Equal.equals(difference, pipedDifference)).toBe(true);
+    }),
+  );
 
-  it("adds non-decimal MGA values using base five", () => {
-    const left = makeMoney(mga, 5n, 1);
-    const right = makeMoney(mga, 3n, 1);
-    const sum = Effect.runSync(Money.add(left, right));
-    expect(Money.toUnits(sum)).toEqual([1n, 3n]);
-    expect(Money.hasSubUnits(sum)).toBe(true);
-  });
+  it.effect("adds non-decimal MGA values using base five", () =>
+    Effect.gen(function* () {
+      const left = makeMoney(mga, 5n, 1);
+      const right = makeMoney(mga, 3n, 1);
+      const sum = yield* Money.add(left, right);
+      expect(Money.toUnits(sum)).toEqual([1n, 3n]);
+      expect(Money.hasSubUnits(sum)).toBe(true);
+    }),
+  );
 
   it("reports currency mismatches through typed errors", () => {
     const usdMoney = makeMoney(asWideCurrency(usd), 100n);
@@ -207,34 +225,32 @@ describe("Money arithmetic", () => {
     expect(compareError._tag).toBe("CurrencyMismatchError");
   });
 
-  it("multiplies by bigint and Rational with explicit and ambient rounding", () => {
-    const money = makeMoney(usd, 400n, 2);
-    const scaled = Effect.runSync(Money.multiply(money, 4n));
-    expect(Money.toSnapshot(scaled)).toMatchObject({ amount: 1600n, scale: 2 });
-    const piped = Effect.runSync(pipe(money, Money.multiply(-1n)));
-    expect(Money.toSnapshot(piped)).toMatchObject({ amount: -400n, scale: 2 });
+  it.effect("multiplies by bigint and Rational with explicit and ambient rounding", () =>
+    Effect.gen(function* () {
+      const money = makeMoney(usd, 400n, 2);
+      const scaled = yield* Money.multiply(money, 4n);
+      expect(Money.toSnapshot(scaled)).toMatchObject({ amount: 1600n, scale: 2 });
+      const piped = yield* pipe(money, Money.multiply(-1n));
+      expect(Money.toSnapshot(piped)).toMatchObject({ amount: -400n, scale: 2 });
 
-    const third = Effect.runSync(
-      Money.multiply(makeMoney(usd, 1000n), Rational.makeUnsafe(1n, 3n)),
-    );
+      const third = yield* Money.multiply(makeMoney(usd, 1000n), Rational.makeUnsafe(1n, 3n));
 
-    expect(Money.toSnapshot(third)).toMatchObject({ amount: 333n, scale: 2 });
-    const tie = makeMoney(usd, 5n, 2);
-    const even = Effect.runSync(Money.multiply(tie, Rational.makeUnsafe(1n, 2n)));
-    const ceil = Effect.runSync(Money.multiply(tie, Rational.makeUnsafe(1n, 2n), "half-ceil"));
+      expect(Money.toSnapshot(third)).toMatchObject({ amount: 333n, scale: 2 });
+      const tie = makeMoney(usd, 5n, 2);
+      const even = yield* Money.multiply(tie, Rational.makeUnsafe(1n, 2n));
+      const ceil = yield* Money.multiply(tie, Rational.makeUnsafe(1n, 2n), "half-ceil");
 
-    const ambient = Effect.runSync(
-      Effect.provideService(
+      const ambient = yield* Effect.provideService(
         Money.multiply(tie, Rational.makeUnsafe(1n, 2n)),
         Rounding.RoundingPolicy,
         "half-ceil",
-      ),
-    );
+      );
 
-    expect(even.amount).toBe(2n);
-    expect(ceil.amount).toBe(3n);
-    expect(ambient.amount).toBe(3n);
-  });
+      expect(even.amount).toBe(2n);
+      expect(ceil.amount).toBe(3n);
+      expect(ambient.amount).toBe(3n);
+    }),
+  );
 
   it("negates and takes absolute values", () => {
     const money = makeMoney(usd, -1050n);
@@ -245,20 +261,29 @@ describe("Money arithmetic", () => {
 });
 
 describe("Money predicates, comparisons, and instances", () => {
-  it("compares values across scales", () => {
-    const tenDollars = makeMoney(usd, 1000n, 2);
-    const tenDollarsAtScale3 = makeMoney(usd, 10000n, 3);
-    const fiveDollars = makeMoney(usd, 500n, 2);
-    expect(Money.equal(tenDollars, tenDollarsAtScale3)).toBe(true);
-    expect(Money.equal(tenDollars, fiveDollars)).toBe(false);
-    expect(Effect.runSync(Money.compare(tenDollars, tenDollarsAtScale3))).toBe(0);
-    expect(Effect.runSync(Money.compare(tenDollars, fiveDollars))).toBe(1);
-    expect(Effect.runSync(Money.lessThan(fiveDollars, tenDollars))).toBe(true);
-    expect(Effect.runSync(Money.lessThanOrEqual(tenDollars, tenDollarsAtScale3))).toBe(true);
-    expect(Effect.runSync(Money.greaterThan(tenDollars, fiveDollars))).toBe(true);
-    expect(Effect.runSync(Money.greaterThanOrEqual(fiveDollars, tenDollars))).toBe(false);
-    expect(Effect.runSync(pipe(fiveDollars, Money.lessThan(tenDollars)))).toBe(true);
-  });
+  it.effect("compares values across scales", () =>
+    Effect.gen(function* () {
+      const tenDollars = makeMoney(usd, 1000n, 2);
+      const tenDollarsAtScale3 = makeMoney(usd, 10000n, 3);
+      const fiveDollars = makeMoney(usd, 500n, 2);
+      expect(Money.equal(tenDollars, tenDollarsAtScale3)).toBe(true);
+      expect(Money.equal(tenDollars, fiveDollars)).toBe(false);
+      const equalComparison = yield* Money.compare(tenDollars, tenDollarsAtScale3);
+      const greaterComparison = yield* Money.compare(tenDollars, fiveDollars);
+      const isLess = yield* Money.lessThan(fiveDollars, tenDollars);
+      const isLessOrEqual = yield* Money.lessThanOrEqual(tenDollars, tenDollarsAtScale3);
+      const isGreater = yield* Money.greaterThan(tenDollars, fiveDollars);
+      const isGreaterOrEqual = yield* Money.greaterThanOrEqual(fiveDollars, tenDollars);
+      const pipedLess = yield* pipe(fiveDollars, Money.lessThan(tenDollars));
+      expect(equalComparison).toBe(0);
+      expect(greaterComparison).toBe(1);
+      expect(isLess).toBe(true);
+      expect(isLessOrEqual).toBe(true);
+      expect(isGreater).toBe(true);
+      expect(isGreaterOrEqual).toBe(false);
+      expect(pipedLess).toBe(true);
+    }),
+  );
 
   it("evaluates sign, subunit, and currency predicates", () => {
     expect(Money.isZero(makeMoney(usd, 0n))).toBe(true);
@@ -276,22 +301,23 @@ describe("Money predicates, comparisons, and instances", () => {
     expect(Money.haveSameCurrency([makeMoney(usd, 1n), makeMoney(eur, 2n)])).toBe(false);
   });
 
-  it("selects minimum and maximum after normalization", () => {
-    const low = makeMoney(usd, 500n, 2);
-    const high = makeMoney(usd, 10000n, 3);
-    const mid = makeMoney(usd, 750n, 2);
-    const min = Effect.runSync(Money.minimum([high, low, mid]));
-    const max = Effect.runSync(Money.maximum([high, low, mid]));
-    expect(Money.toSnapshot(min)).toMatchObject({ amount: 5000n, scale: 3 });
-    expect(Money.toSnapshot(max)).toMatchObject({ amount: 10000n, scale: 3 });
+  it.effect("selects minimum and maximum after normalization", () =>
+    Effect.gen(function* () {
+      const low = makeMoney(usd, 500n, 2);
+      const high = makeMoney(usd, 10000n, 3);
+      const mid = makeMoney(usd, 750n, 2);
+      const min = yield* Money.minimum([high, low, mid]);
+      const max = yield* Money.maximum([high, low, mid]);
+      expect(Money.toSnapshot(min)).toMatchObject({ amount: 5000n, scale: 3 });
+      expect(Money.toSnapshot(max)).toMatchObject({ amount: 10000n, scale: 3 });
 
-    const error = Money.minimum([
-      makeMoney(asWideCurrency(usd), 1n),
-      makeMoney(asWideCurrency(eur), 1n),
-    ]).pipe(Effect.flip, Effect.runSync);
+      const error = yield* Effect.flip(
+        Money.minimum([makeMoney(asWideCurrency(usd), 1n), makeMoney(asWideCurrency(eur), 1n)]),
+      );
 
-    expect(error._tag).toBe("CurrencyMismatchError");
-  });
+      expect(error._tag).toBe("CurrencyMismatchError");
+    }),
+  );
 
   it("implements Equal, Hash, Order, Combiner, Pipeable, and Inspectable", () => {
     const a = makeMoney(usd, 1050n, 2);
@@ -317,33 +343,33 @@ describe("Money predicates, comparisons, and instances", () => {
     });
   });
 
-  it("decodes and encodes through Schema", () => {
-    const decoded = Effect.runSync(
-      Schema.decodeEffect(Money.Schema)({
+  it.effect("decodes and encodes through Schema", () =>
+    Effect.gen(function* () {
+      const decoded = yield* Schema.decodeEffect(Money.Schema)({
         amount: 1050n,
         currency: { code: "USD", base: 10n, exponent: 2 },
         scale: 2,
-      }),
-    );
+      });
 
-    const expected = makeMoney(usd, 1050n, 2);
-    expect(Equal.equals(decoded, expected)).toBe(true);
-    expect(Money.isMoney(decoded)).toBe(true);
-    const encoded = expected.pipe(Schema.encodeEffect(Money.Schema), Effect.runSync);
-    expect(encoded).toEqual({
-      amount: 1050n,
-      currency: { code: "USD", base: 10n, exponent: 2 },
-      scale: 2,
-    });
-
-    const invalid = Effect.runSyncExit(
-      Schema.decodeEffect(Money.Schema)({
+      const expected = makeMoney(usd, 1050n, 2);
+      expect(Equal.equals(decoded, expected)).toBe(true);
+      expect(Money.isMoney(decoded)).toBe(true);
+      const encoded = yield* Schema.encodeEffect(Money.Schema)(expected);
+      expect(encoded).toEqual({
         amount: 1050n,
         currency: { code: "USD", base: 10n, exponent: 2 },
-        scale: -1,
-      }),
-    );
+        scale: 2,
+      });
 
-    expect(Predicate.isTagged(invalid, "Failure")).toBe(true);
-  });
+      const invalid = yield* Effect.exit(
+        Schema.decodeEffect(Money.Schema)({
+          amount: 1050n,
+          currency: { code: "USD", base: 10n, exponent: 2 },
+          scale: -1,
+        }),
+      );
+
+      expect(Predicate.isTagged(invalid, "Failure")).toBe(true);
+    }),
+  );
 });

@@ -1,9 +1,9 @@
+import { describe, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Discount from "../../src/Discount.ts";
 import * as Fee from "../../src/Fee.ts";
 import * as Ledger from "../../src/Ledger.ts";
@@ -159,23 +159,11 @@ const pureRule: Rule.PricingRule<never, never, never> = Rule.sequence([
   Rule.when((state) => state.lines.length > 0, Rule.forLines(relabelLine)),
 ]);
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-core-pricing",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
-
 describe("core pricing property invariants", () => {
-  it("conserves gross - discounts + fees + tax + rounding === grandTotal", () => {
-    runProperty(conservationArb, (raw) =>
+  it.effect.prop(
+    "conserves gross - discounts + fees + tax + rounding === grandTotal",
+    { raw: conservationArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const initial = makeState(raw.lines, raw.rounding);
 
@@ -195,11 +183,13 @@ describe("core pricing property invariants", () => {
           Equal.equals(initial, makeState(raw.lines, raw.rounding))
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-core-pricing" } },
+  );
 
-  it("includes tips in money conservation", () => {
-    runProperty(Arbitrary.all([conservationArb, tipAmountArb]), ([raw, tipAmount]) =>
+  it.effect.prop(
+    "includes tips in money conservation",
+    { value: Arbitrary.all([conservationArb, tipAmountArb]) },
+    ({ value: [raw, tipAmount] }) =>
       Effect.gen(function* () {
         const initial = makeState(raw.lines, raw.rounding);
 
@@ -216,70 +206,72 @@ describe("core pricing property invariants", () => {
 
         return Money.equal(expected, totals.grandTotal) && totals.tip.amount === tipAmount;
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-core-pricing" } },
+  );
 
-  it("allocates order discounts pro-rata with line shares summing to the discount", () => {
-    runProperty(
-      Arbitrary.all([linesArb, positiveDiscountArb, strategyArb]),
-      ([lines, discount, strategy]) =>
-        Effect.gen(function* () {
-          const initial = makeState(lines, 0n);
+  it.effect.prop(
+    "allocates order discounts pro-rata with line shares summing to the discount",
+    { value: Arbitrary.all([linesArb, positiveDiscountArb, strategyArb]) },
+    ({ value: [lines, discount, strategy] }) =>
+      Effect.gen(function* () {
+        const initial = makeState(lines, 0n);
 
-          const rule = Discount.proRata(
-            Discount.fixed(money(discount), "Order discount", "order-discount"),
-            strategy,
-          );
+        const rule = Discount.proRata(
+          Discount.fixed(money(discount), "Order discount", "order-discount"),
+          strategy,
+        );
 
-          const evaluated = yield* Pipeline.evaluate(rule, initial);
-          const totals = yield* Ledger.totals(evaluated);
+        const evaluated = yield* Pipeline.evaluate(rule, initial);
+        const totals = yield* Ledger.totals(evaluated);
 
-          const assigned = Array.reduce(
-            evaluated.adjustments,
-            0n,
-            (total, adjustment) => total + adjustment.amount.amount,
-          );
+        const assigned = Array.reduce(
+          evaluated.adjustments,
+          0n,
+          (total, adjustment) => total + adjustment.amount.amount,
+        );
 
-          const allLineScoped = Array.every(
-            evaluated.adjustments,
-            (adjustment) => adjustment.lineId !== undefined,
-          );
+        const allLineScoped = Array.every(
+          evaluated.adjustments,
+          (adjustment) => adjustment.lineId !== undefined,
+        );
 
-          return (
-            evaluated.adjustments.length > 0 &&
-            allLineScoped &&
-            assigned === discount &&
-            totals.discounts.amount === discount &&
-            Equal.equals(initial, makeState(lines, 0n))
-          );
-        }),
-    );
-  });
+        return (
+          evaluated.adjustments.length > 0 &&
+          allLineScoped &&
+          assigned === discount &&
+          totals.discounts.amount === discount &&
+          Equal.equals(initial, makeState(lines, 0n))
+        );
+      }),
+    { arbitrary: { runs: 40, seed: "recipt-core-pricing" } },
+  );
 
-  it("never exceeds the lower candidate total with bestOf", () => {
-    runProperty(
-      Arbitrary.all([linesArb, discountArb, discountArb]),
-      ([lines, firstDiscount, secondDiscount]) =>
-        Effect.gen(function* () {
-          const initial = makeState(lines, 0n);
-          const firstRule = Discount.fixed(money(firstDiscount), "First discount", "first");
-          const secondRule = Discount.fixed(money(secondDiscount), "Second discount", "second");
-          const firstState = yield* Pipeline.evaluate(firstRule, initial);
-          const secondState = yield* Pipeline.evaluate(secondRule, initial);
-          const firstTotal = yield* Ledger.grandTotal(firstState);
-          const secondTotal = yield* Ledger.grandTotal(secondState);
-          const best = yield* Pipeline.evaluate(Rule.bestOf(firstRule, secondRule), initial);
-          const bestTotal = yield* Ledger.grandTotal(best);
-          const belowFirst = yield* Money.lessThanOrEqual(bestTotal, firstTotal);
-          const belowSecond = yield* Money.lessThanOrEqual(bestTotal, secondTotal);
+  it.effect.prop(
+    "never exceeds the lower candidate total with bestOf",
+    { value: Arbitrary.all([linesArb, discountArb, discountArb]) },
+    ({ value: [lines, firstDiscount, secondDiscount] }) =>
+      Effect.gen(function* () {
+        const initial = makeState(lines, 0n);
+        const firstRule = Discount.fixed(money(firstDiscount), "First discount", "first");
+        const secondRule = Discount.fixed(money(secondDiscount), "Second discount", "second");
+        const firstState = yield* Pipeline.evaluate(firstRule, initial);
+        const secondState = yield* Pipeline.evaluate(secondRule, initial);
+        const firstTotal = yield* Ledger.grandTotal(firstState);
+        const secondTotal = yield* Ledger.grandTotal(secondState);
+        const best = yield* Pipeline.evaluate(Rule.bestOf(firstRule, secondRule), initial);
+        const bestTotal = yield* Ledger.grandTotal(best);
+        const belowFirst = yield* Money.lessThanOrEqual(bestTotal, firstTotal);
+        const belowSecond = yield* Money.lessThanOrEqual(bestTotal, secondTotal);
 
-          return belowFirst && belowSecond && Equal.equals(initial, makeState(lines, 0n));
-        }),
-    );
-  });
+        return belowFirst && belowSecond && Equal.equals(initial, makeState(lines, 0n));
+      }),
+    { arbitrary: { runs: 40, seed: "recipt-core-pricing" } },
+  );
 
-  it("evaluates pure pipelines deterministically and idempotently", () => {
-    runProperty(linesArb, (lines) => {
+  it.prop(
+    "evaluates pure pipelines deterministically and idempotently",
+    { lines: linesArb },
+    ({ lines }) => {
       const initial = makeState(lines, 0n);
       const twin = makeState(lines, 0n);
       const first = Pipeline.evaluatePure(pureRule, initial);
@@ -296,6 +288,7 @@ describe("core pricing property invariants", () => {
         Equal.equals(first, repeated) &&
         Equal.equals(initial, twin)
       );
-    });
-  });
+    },
+    { arbitrary: { runs: 40, seed: "recipt-core-pricing" } },
+  );
 });

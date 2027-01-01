@@ -19,6 +19,7 @@
   },
   "devDependencies": {
     "@effect/tsgo": "catalog:",
+    "@effect/vitest": "catalog:",
     "@enfect/oxlint": "catalog:",
     "@interfere/landmines": "catalog:",
     "@oxlint/plugins": "catalog:",

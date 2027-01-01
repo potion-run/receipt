@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
+import { describe, expect, it } from "@effect/vitest";
 import * as Exchange from "../../src/Exchange.ts";
 import * as Package from "../../src/index.ts";
 import * as Marketplace from "../../src/Marketplace.ts";

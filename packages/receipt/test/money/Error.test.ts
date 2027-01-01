@@ -1,5 +1,6 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Predicate from "effect/Predicate";
-import { describe, expect, it } from "vitest";
 import * as MoneyError from "../../src/money/Error.ts";
 
 describe("money errors", () => {

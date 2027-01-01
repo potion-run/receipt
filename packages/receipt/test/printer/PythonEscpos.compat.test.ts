@@ -1,9 +1,10 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Str from "effect/String";
-import { describe, expect, it } from "vitest";
 import * as Doc from "../../src/printer/Doc.ts";
 import type { PrinterEncodeError } from "../../src/printer/Error.ts";
 import * as EscPos from "../../src/printer/EscPos.ts";
@@ -678,14 +679,18 @@ describe("python-escpos compatible extra coverage", () => {
     expect(starPrefixed).toEqual(starPlain);
   });
 
-  it("validates starprnt profiles and preserves default no-feed cut", () => {
-    const error = Effect.runSync(
-      StarPrnt.encode(Doc.cut("full"), { profile: "does-not-exist" }).pipe(Effect.flip),
-    );
+  it.effect("validates starprnt profiles and preserves default no-feed cut", () =>
+    Effect.gen(function* () {
+      const error = yield* StarPrnt.encode(Doc.cut("full"), { profile: "does-not-exist" }).pipe(
+        Effect.flip,
+      );
 
-    expect(error._tag).toBe("PrinterEncodeError");
-    expect(StarPrnt.encode(Doc.cut("full")).pipe(Effect.runSync, Array.fromIterable)).toEqual([
-      0x1b, 0x40, 0x18, 0x1b, 0x1d, 0x74, 0x01, 0x1b, 0x64, 0x00,
-    ]);
-  });
+      expect(error._tag).toBe("PrinterEncodeError");
+      const starBytes = yield* StarPrnt.encode(Doc.cut("full"));
+
+      expect(Array.fromIterable(starBytes)).toEqual([
+        0x1b, 0x40, 0x18, 0x1b, 0x1d, 0x74, 0x01, 0x1b, 0x64, 0x00,
+      ]);
+    }),
+  );
 });

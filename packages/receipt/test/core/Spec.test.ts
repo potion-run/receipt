@@ -1,8 +1,9 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Discount from "../../src/Discount.ts";
 import * as Fee from "../../src/Fee.ts";
 import * as Ledger from "../../src/Ledger.ts";
@@ -87,28 +88,30 @@ describe("serializable rule specs", () => {
     expectSpecMatchesCode(decoded, Discount.linePercent(25, "line-1", "Quarter", "quarter"));
   });
 
-  it("executes fixed amount specs with pro-rata allocation identically to code rules", () => {
-    const spec = Spec.DiscountFixedSpec.make({
-      id: "coupon",
-      label: "Coupon",
-      amount: "1.01",
-      allocate: true,
-    });
+  it.effect("executes fixed amount specs with pro-rata allocation identically to code rules", () =>
+    Effect.gen(function* () {
+      const spec = Spec.DiscountFixedSpec.make({
+        id: "coupon",
+        label: "Coupon",
+        amount: "1.01",
+        allocate: true,
+      });
 
-    const decoded = roundTripJson(RuleJson, spec);
+      const decoded = roundTripJson(RuleJson, spec);
 
-    expectSpecMatchesCode(
-      decoded,
-      Discount.proRata(Discount.fixed(makeMoney(101n), "Coupon", "coupon")),
-    );
+      expectSpecMatchesCode(
+        decoded,
+        Discount.proRata(Discount.fixed(makeMoney(101n), "Coupon", "coupon")),
+      );
 
-    const result = Effect.runSync(Rule.fromSpec(decoded)(makeState()));
+      const result = yield* Rule.fromSpec(decoded)(makeState());
 
-    expect(result.adjustments.length).toBe(2);
-    expect(result.adjustments[0].lineId).toBe("line-1");
-    expect(result.adjustments[1].lineId).toBe("line-2");
-    expect(Effect.runSync(Ledger.discounts(result)).amount).toBe(101n);
-  });
+      expect(result.adjustments.length).toBe(2);
+      expect(result.adjustments[0].lineId).toBe("line-1");
+      expect(result.adjustments[1].lineId).toBe("line-2");
+      expect((yield* Ledger.discounts(result)).amount).toBe(101n);
+    }),
+  );
 
   it("executes fixed-price override specs identically to code rules", () => {
     const spec = Spec.DiscountFixedPriceSpec.make({
@@ -165,109 +168,117 @@ describe("serializable rule specs", () => {
     );
   });
 
-  it("executes fee specs identically to code rules and preserves fee flags", () => {
-    const fixedSpec = Spec.FeeFixedSpec.make({
-      id: "fee-1",
-      name: "Service fee",
-      amount: "2.50",
-      isTaxable: true,
-      isDiscountable: false,
-    });
+  it.effect("executes fee specs identically to code rules and preserves fee flags", () =>
+    Effect.gen(function* () {
+      const fixedSpec = Spec.FeeFixedSpec.make({
+        id: "fee-1",
+        name: "Service fee",
+        amount: "2.50",
+        isTaxable: true,
+        isDiscountable: false,
+      });
 
-    const percentSpec = Spec.FeePercentSpec.make({
-      id: "fee-2",
-      name: "Gratuity",
-      percent: 15,
-      isTaxable: false,
-      isDiscountable: true,
-    });
+      const percentSpec = Spec.FeePercentSpec.make({
+        id: "fee-2",
+        name: "Gratuity",
+        percent: 15,
+        isTaxable: false,
+        isDiscountable: true,
+      });
 
-    const fixedDecoded = roundTripJson(RuleJson, fixedSpec);
-    const percentDecoded = roundTripJson(RuleJson, percentSpec);
+      const fixedDecoded = roundTripJson(RuleJson, fixedSpec);
+      const percentDecoded = roundTripJson(RuleJson, percentSpec);
 
-    expectSpecMatchesCode(
-      fixedDecoded,
-      Fee.fixed(makeMoney(250n), "Service fee", true, false, "fee-1"),
-    );
-    expectSpecMatchesCode(percentDecoded, Fee.percent(15, "Gratuity", false, true, "fee-2"));
+      expectSpecMatchesCode(
+        fixedDecoded,
+        Fee.fixed(makeMoney(250n), "Service fee", true, false, "fee-1"),
+      );
+      expectSpecMatchesCode(percentDecoded, Fee.percent(15, "Gratuity", false, true, "fee-2"));
 
-    const result = Effect.runSync(Rule.fromSpec(percentDecoded)(makeState()));
+      const result = yield* Rule.fromSpec(percentDecoded)(makeState());
 
-    expect(result.fees[0].isTaxable).toBe(false);
-    expect(result.fees[0].isDiscountable).toBe(true);
-  });
+      expect(result.fees[0].isTaxable).toBe(false);
+      expect(result.fees[0].isDiscountable).toBe(true);
+    }),
+  );
 
-  it("gates specs with condition specs", () => {
-    const spec = Spec.DiscountPercentSpec.make({
-      id: "large-order",
-      label: "Large order",
-      percent: 10,
-      condition: Spec.MinSubtotalConditionSpec.make({
-        minimumAmount: "20.00",
-      }),
-    });
-
-    const decoded = roundTripJson(RuleJson, spec);
-    const smallState = makeState();
-    const skipped = Effect.runSync(Rule.fromSpec(decoded)(smallState));
-
-    expect(Equal.equals(skipped, smallState)).toBe(true);
-
-    const largeState = Model.PricingState.make({
-      currency: USD,
-      lines: [makeLine("line-1", "COFFEE", 1, 3000n)],
-      adjustments: [],
-      taxLines: [],
-      fees: [],
-      tips: [],
-      rounding: [],
-    });
-
-    const applied = Effect.runSync(Rule.fromSpec(decoded)(largeState));
-
-    expect(applied.adjustments.length).toBe(1);
-    expect(applied.adjustments[0].amount.amount).toBe(300n);
-  });
-
-  it("supports always, sku, tax-category, line-id, and min-quantity conditions", () => {
-    const state = Model.PricingState.make({
-      currency: USD,
-      lines: [
-        Model.LineItem.make({
-          id: "line-1",
-          sku: "COFFEE",
-          name: "Coffee",
-          quantity: Count.each(3),
-          unitPrice: makeMoney(300n),
-          modifiers: [],
-          taxCategory: "food",
+  it.effect("gates specs with condition specs", () =>
+    Effect.gen(function* () {
+      const spec = Spec.DiscountPercentSpec.make({
+        id: "large-order",
+        label: "Large order",
+        percent: 10,
+        condition: Spec.MinSubtotalConditionSpec.make({
+          minimumAmount: "20.00",
         }),
-      ],
-      adjustments: [],
-      taxLines: [],
-      fees: [],
-      tips: [],
-      rounding: [],
-    });
+      });
 
-    const conditions: ReadonlyArray<Spec.ConditionSpec> = [
-      Spec.AlwaysConditionSpec.make({}),
-      Spec.SkuConditionSpec.make({ sku: "COFFEE" }),
-      Spec.TaxCategoryConditionSpec.make({ taxCategory: "food" }),
-      Spec.LineIdConditionSpec.make({ lineId: "line-1" }),
-      Spec.MinQuantityConditionSpec.make({ minimumQuantity: 3, sku: "COFFEE" }),
-    ];
+      const decoded = roundTripJson(RuleJson, spec);
+      const smallState = makeState();
+      const skipped = yield* Rule.fromSpec(decoded)(smallState);
 
-    for (const condition of conditions) {
-      const decoded = roundTripJson(Schema.fromJsonString(Spec.ConditionSpec), condition);
+      expect(Equal.equals(skipped, smallState)).toBe(true);
 
-      expect(Effect.runSync(Spec.conditionMatches(decoded, state))).toBe(true);
-    }
+      const largeState = Model.PricingState.make({
+        currency: USD,
+        lines: [makeLine("line-1", "COFFEE", 1, 3000n)],
+        adjustments: [],
+        taxLines: [],
+        fees: [],
+        tips: [],
+        rounding: [],
+      });
 
-    const missed = Spec.MinQuantityConditionSpec.make({ minimumQuantity: 4 });
+      const applied = yield* Rule.fromSpec(decoded)(largeState);
 
-    expect(Effect.runSync(Spec.conditionMatches(missed, state))).toBe(false);
-  });
+      expect(applied.adjustments.length).toBe(1);
+      expect(applied.adjustments[0].amount.amount).toBe(300n);
+    }),
+  );
+
+  it.effect("supports always, sku, tax-category, line-id, and min-quantity conditions", () =>
+    Effect.gen(function* () {
+      const state = Model.PricingState.make({
+        currency: USD,
+        lines: [
+          Model.LineItem.make({
+            id: "line-1",
+            sku: "COFFEE",
+            name: "Coffee",
+            quantity: Count.each(3),
+            unitPrice: makeMoney(300n),
+            modifiers: [],
+            taxCategory: "food",
+          }),
+        ],
+        adjustments: [],
+        taxLines: [],
+        fees: [],
+        tips: [],
+        rounding: [],
+      });
+
+      const conditions: ReadonlyArray<Spec.ConditionSpec> = [
+        Spec.AlwaysConditionSpec.make({}),
+        Spec.SkuConditionSpec.make({ sku: "COFFEE" }),
+        Spec.TaxCategoryConditionSpec.make({ taxCategory: "food" }),
+        Spec.LineIdConditionSpec.make({ lineId: "line-1" }),
+        Spec.MinQuantityConditionSpec.make({ minimumQuantity: 3, sku: "COFFEE" }),
+      ];
+
+      for (const condition of conditions) {
+        const decoded = roundTripJson(Schema.fromJsonString(Spec.ConditionSpec), condition);
+        const matches = yield* Spec.conditionMatches(decoded, state);
+
+        expect(matches).toBe(true);
+      }
+
+      const missed = Spec.MinQuantityConditionSpec.make({ minimumQuantity: 4 });
+      const missedMatches = yield* Spec.conditionMatches(missed, state);
+
+      expect(missedMatches).toBe(false);
+    }),
+  );
 
   it("rejects invalid specs during Schema decoding", () => {
     const invalidPercent = Effect.runSyncExit(

@@ -1,3 +1,4 @@
+import { describe, expect, it } from "@effect/vitest";
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary is the pinned property-testing API
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
@@ -5,27 +6,12 @@ import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { describe, expect, it } from "vitest";
 import * as CheckDigit from "../../src/barcode/CheckDigit.ts";
 import * as Code128 from "../../src/barcode/Code128.ts";
 import * as Package from "../../src/barcode/index.ts";
 import * as Model from "../../src/barcode/Model.ts";
 import * as Qr from "../../src/barcode/Qr.ts";
 import * as Render from "../../src/barcode/Render.ts";
-
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-barcode",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
 
 const digitArbitrary: Arbitrary.Arbitrary<string> = Arbitrary.schema(
   Schema.Literals(["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]),
@@ -127,32 +113,42 @@ const hasTimingPatterns = (matrix: Model.QrMatrix): boolean =>
   });
 
 describe("barcode property invariants", () => {
-  it("round-trips GTIN check digits and invalidates single-digit flips", () => {
-    runProperty(gtinPrefixArbitrary, (prefix) =>
-      CheckDigit.verifyGtinCheckDigit(CheckDigit.ensureGtinCheckDigit(prefix)),
-    );
+  it.prop(
+    "round-trips GTIN check digits",
+    { prefix: gtinPrefixArbitrary },
+    ({ prefix }) => CheckDigit.verifyGtinCheckDigit(CheckDigit.ensureGtinCheckDigit(prefix)),
+    { arbitrary: { runs: 40, seed: "recipt-barcode" } },
+  );
 
-    runProperty(flipCaseArbitrary, ([value, flipped]) => {
+  it.prop(
+    "invalidates single-digit flips",
+    { value: flipCaseArbitrary },
+    ({ value: [value, flipped] }) => {
       const valid = CheckDigit.verifyGtinCheckDigit(value);
       const invalidated = !CheckDigit.verifyGtinCheckDigit(flipped);
 
       return valid && invalidated;
-    });
-  });
+    },
+    { arbitrary: { runs: 40, seed: "recipt-barcode" } },
+  );
 
-  it("keeps Code128 auto encoding no longer than explicit Code128B", () => {
-    runProperty(printableAsciiArbitrary, (value) =>
+  it.effect.prop(
+    "keeps Code128 auto encoding no longer than explicit Code128B",
+    { value: printableAsciiArbitrary },
+    ({ value }) =>
       Effect.gen(function* () {
         const auto = yield* Code128.encode(value);
         const explicit = yield* Code128.encode(value, { mode: "B" });
 
         return auto.bits.length <= explicit.bits.length;
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-barcode" } },
+  );
 
-  it("preserves QR matrix invariants and raster byte length", () => {
-    runProperty(qrCaseArbitrary, ([text, errorCorrection]) =>
+  it.effect.prop(
+    "preserves QR matrix invariants and raster byte length",
+    { value: qrCaseArbitrary },
+    ({ value: [text, errorCorrection] }) =>
       Effect.gen(function* () {
         const options = { errorCorrection };
         const matrix = yield* Qr.encodeText(text, options);
@@ -174,8 +170,8 @@ describe("barcode property invariants", () => {
           raster.data.length === Math.ceil(raster.width / 8) * raster.height
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-barcode" } },
+  );
 
   it("exposes barcode modules through the barrel", () => {
     expect(Package.Error.InvalidCheckDigitError).toBeDefined();
@@ -191,27 +187,29 @@ describe("barcode property invariants", () => {
     expect(Package.Render.qrMatrixToSvgPath).toBe(Render.qrMatrixToSvgPath);
   });
 
-  it("renders bit runs and QR matrices through the Render helpers", () => {
-    const bitRun = Effect.runSync(Code128.encode("ABC-123"));
+  it.effect("renders bit runs and QR matrices through the Render helpers", () =>
+    Effect.gen(function* () {
+      const bitRun = yield* Code128.encode("ABC-123");
 
-    const raster = Render.bitRunToRaster(bitRun, {
-      moduleWidth: 2,
-      height: 10,
-      quietZone: 4,
-    });
+      const raster = Render.bitRunToRaster(bitRun, {
+        moduleWidth: 2,
+        height: 10,
+        quietZone: 4,
+      });
 
-    const svg = Render.bitRunToSvgPath(bitRun, { moduleWidth: 2, height: 40, quietZone: 4 });
-    const matrix = Effect.runSync(Qr.encodeText("HELLO"));
-    const qrSvg = Render.qrMatrixToSvgPath(matrix, { moduleSize: 4, quietZone: 4 });
-    const halfBlocks = Render.qrMatrixToHalfBlocks(matrix);
+      const svg = Render.bitRunToSvgPath(bitRun, { moduleWidth: 2, height: 40, quietZone: 4 });
+      const matrix = yield* Qr.encodeText("HELLO");
+      const qrSvg = Render.qrMatrixToSvgPath(matrix, { moduleSize: 4, quietZone: 4 });
+      const halfBlocks = Render.qrMatrixToHalfBlocks(matrix);
 
-    expect(raster.data.length).toBe(Math.ceil(raster.width / 8) * raster.height);
-    expect(svg.width).toBe((bitRun.bits.length + 8) * 2);
-    expect(svg.height).toBe(40);
-    expect(svg.path).toContain("M ");
-    expect(qrSvg.width).toBe((matrix.size + 8) * 4);
-    expect(qrSvg.height).toBe(qrSvg.width);
-    expect(qrSvg.path).toContain("M ");
-    expect(halfBlocks.length).toBe(Math.ceil((matrix.size + 8) / 2));
-  });
+      expect(raster.data.length).toBe(Math.ceil(raster.width / 8) * raster.height);
+      expect(svg.width).toBe((bitRun.bits.length + 8) * 2);
+      expect(svg.height).toBe(40);
+      expect(svg.path).toContain("M ");
+      expect(qrSvg.width).toBe((matrix.size + 8) * 4);
+      expect(qrSvg.height).toBe(qrSvg.width);
+      expect(qrSvg.path).toContain("M ");
+      expect(halfBlocks.length).toBe(Math.ceil((matrix.size + 8) / 2));
+    }),
+  );
 });

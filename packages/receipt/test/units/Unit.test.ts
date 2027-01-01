@@ -1,3 +1,4 @@
+import { describe, expect, it } from "@effect/vitest";
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Rational is pinned by the workspace catalog for exact unit arithmetic
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -5,7 +6,6 @@ import * as Hash from "effect/Hash";
 import * as Predicate from "effect/Predicate";
 import * as Rational from "effect/Rational";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Unit from "../../src/units/Unit.ts";
 
 describe("Unit descriptors", () => {
@@ -47,29 +47,31 @@ describe("Unit descriptors", () => {
     expect(() => Unit.make("Widget", "wdg", Rational.fromBigInt(-1n))).toThrow(RangeError);
   });
 
-  it("round-trips descriptors through Schema and rejects invalid factors", () => {
-    const unit = Unit.make("Mass", "kg", 1000n);
-    const encoded = Effect.runSync(Schema.encodeEffect(Unit.Schema)(unit));
+  it.effect("round-trips descriptors through Schema and rejects invalid factors", () =>
+    Effect.gen(function* () {
+      const unit = Unit.make("Mass", "kg", 1000n);
+      const encoded = yield* Schema.encodeEffect(Unit.Schema)(unit);
 
-    expect(encoded).toEqual({
-      dimension: "Mass",
-      symbol: "kg",
-      factor: { numerator: 1000n, denominator: 1n },
-    });
-
-    const decoded = Effect.runSync(Schema.decodeEffect(Unit.Schema)(encoded));
-
-    expect(Unit.isUnit(decoded)).toBe(true);
-    expect(Equal.equals(decoded, unit)).toBe(true);
-
-    const invalid = Effect.runSyncExit(
-      Schema.decodeEffect(Unit.Schema)({
+      expect(encoded).toEqual({
         dimension: "Mass",
         symbol: "kg",
-        factor: { numerator: 1000n, denominator: 0n },
-      }),
-    );
+        factor: { numerator: 1000n, denominator: 1n },
+      });
 
-    expect(Predicate.isTagged(invalid, "Failure")).toBe(true);
-  });
+      const decoded = yield* Schema.decodeEffect(Unit.Schema)(encoded);
+
+      expect(Unit.isUnit(decoded)).toBe(true);
+      expect(Equal.equals(decoded, unit)).toBe(true);
+
+      const invalid = yield* Effect.exit(
+        Schema.decodeEffect(Unit.Schema)({
+          dimension: "Mass",
+          symbol: "kg",
+          factor: { numerator: 1000n, denominator: 0n },
+        }),
+      );
+
+      expect(Predicate.isTagged(invalid, "Failure")).toBe(true);
+    }),
+  );
 });

@@ -1,3 +1,5 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -5,7 +7,6 @@ import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import { JPY } from "../../src/money/currencies/JPY.ts";
 import { LKR } from "../../src/money/currencies/LKR.ts";
 import * as Registry from "../../src/money/currencies/Registry.ts";
@@ -42,14 +43,18 @@ describe("Currency registry lookup", () => {
     expect(Registry.isSupportedCode("")).toBe(false);
   });
 
-  it("hydrates and fails through Effect with UnknownCurrencyError", () => {
-    expect(Effect.runSync(Registry.fromCode(" lkr "))).toBe(LKR);
-    expect(Effect.runSync(Registry.fromCode("USD"))).toBe(USD);
+  it.effect("hydrates and fails through Effect with UnknownCurrencyError", () =>
+    Effect.gen(function* () {
+      const lkr = yield* Registry.fromCode(" lkr ");
+      const usd = yield* Registry.fromCode("USD");
+      expect(lkr).toBe(LKR);
+      expect(usd).toBe(USD);
 
-    const error = Registry.fromCode("ZZZ").pipe(Effect.flip, Effect.runSync);
-    expect(Predicate.isTagged(error, "UnknownCurrencyError")).toBe(true);
-    expect(error.code).toBe("ZZZ");
-  });
+      const error = yield* Effect.flip(Registry.fromCode("ZZZ"));
+      expect(Predicate.isTagged(error, "UnknownCurrencyError")).toBe(true);
+      expect(error.code).toBe("ZZZ");
+    }),
+  );
 
   it("lists supported codes and currencies in sorted order", () => {
     const codes = Registry.supportedCodes;
@@ -63,37 +68,44 @@ describe("Currency registry lookup", () => {
     expect(Array.every(codes, (code) => Registry.isSupportedCode(code))).toBe(true);
   });
 
-  it("decodes and encodes CurrencyFromCode", () => {
-    expect(Effect.runSync(Schema.decodeEffect(Registry.CurrencyFromCode)("lkr"))).toBe(LKR);
-    expect(Effect.runSync(Schema.decodeEffect(Registry.CurrencyFromCode)(" USD "))).toBe(USD);
-    expect(Effect.runSync(Schema.encodeEffect(Registry.CurrencyFromCode)(LKR))).toBe("LKR");
-    expect(Effect.runSync(Schema.decodeEffect(Registry.CurrencyFromCode)("JPY"))).toBe(JPY);
-    expect(Option.isNone(Schema.decodeOption(Registry.CurrencyFromCode)("ZZZ"))).toBe(true);
-  });
+  it.effect("decodes and encodes CurrencyFromCode", () =>
+    Effect.gen(function* () {
+      const lkr = yield* Schema.decodeEffect(Registry.CurrencyFromCode)("lkr");
+      const usd = yield* Schema.decodeEffect(Registry.CurrencyFromCode)(" USD ");
+      const encodedLkr = yield* Schema.encodeEffect(Registry.CurrencyFromCode)(LKR);
+      const jpy = yield* Schema.decodeEffect(Registry.CurrencyFromCode)("JPY");
+      expect(lkr).toBe(LKR);
+      expect(usd).toBe(USD);
+      expect(encodedLkr).toBe("LKR");
+      expect(jpy).toBe(JPY);
+      expect(Option.isNone(Schema.decodeOption(Registry.CurrencyFromCode)("ZZZ"))).toBe(true);
+    }),
+  );
 
-  it("round-trips every registry currency through CurrencyFromCode and Currency.Schema", () => {
-    for (const currency of Registry.allCurrencies) {
-      const fromCode = Registry.byCode(currency.code);
-      expect(Option.isSome(fromCode)).toBe(true);
+  it.effect(
+    "round-trips every registry currency through CurrencyFromCode and Currency.Schema",
+    () =>
+      Effect.gen(function* () {
+        for (const currency of Registry.allCurrencies) {
+          const fromCode = Registry.byCode(currency.code);
+          expect(Option.isSome(fromCode)).toBe(true);
 
-      if (!Option.isSome(fromCode)) {
-        continue;
-      }
+          if (!Option.isSome(fromCode)) {
+            continue;
+          }
 
-      expect(Equal.equals(fromCode.value, currency)).toBe(true);
+          expect(Equal.equals(fromCode.value, currency)).toBe(true);
 
-      const encodedCode = Effect.runSync(Schema.encodeEffect(Registry.CurrencyFromCode)(currency));
-      expect(encodedCode).toBe(currency.code);
-      expect(
-        Equal.equals(
-          Effect.runSync(Schema.decodeEffect(Registry.CurrencyFromCode)(encodedCode)),
-          currency,
-        ),
-      ).toBe(true);
+          const encodedCode = yield* Schema.encodeEffect(Registry.CurrencyFromCode)(currency);
+          expect(encodedCode).toBe(currency.code);
+          const decodedCode = yield* Schema.decodeEffect(Registry.CurrencyFromCode)(encodedCode);
 
-      const encodedCurrency = Effect.runSync(Schema.encodeEffect(Currency.Schema)(currency));
-      const decodedCurrency = Effect.runSync(Schema.decodeEffect(Currency.Schema)(encodedCurrency));
-      expect(Equal.equals(decodedCurrency, currency)).toBe(true);
-    }
-  });
+          expect(Equal.equals(decodedCode, currency)).toBe(true);
+
+          const encodedCurrency = yield* Schema.encodeEffect(Currency.Schema)(currency);
+          const decodedCurrency = yield* Schema.decodeEffect(Currency.Schema)(encodedCurrency);
+          expect(Equal.equals(decodedCurrency, currency)).toBe(true);
+        }
+      }),
+  );
 });

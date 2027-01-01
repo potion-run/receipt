@@ -1,8 +1,8 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import type { PricingError } from "../../src/Error.ts";
 import * as Ledger from "../../src/Ledger.ts";
 import * as Marketplace from "../../src/Marketplace.ts";
@@ -251,23 +251,11 @@ const sumMoney = (
     (total, amount) => Money.add(total, amount),
   );
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 50,
-      seed: "recipt-marketplace",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
-
 describe("Marketplace split accounting", () => {
-  it("preserves the grand-total accounting identity for arbitrary receipts", () => {
-    runProperty(marketplaceCaseArb, (value) =>
+  it.effect.prop(
+    "preserves the grand-total accounting identity for arbitrary receipts",
+    { value: marketplaceCaseArb },
+    ({ value }) =>
       Effect.gen(function* () {
         const receipt = yield* buildReceipt(value);
 
@@ -321,12 +309,12 @@ describe("Marketplace split accounting", () => {
           breakdown.payouts.length > 0
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 50, seed: "recipt-marketplace" } },
+  );
 
-  it("computes exact vendor commissions, withholding, and pro-rata processor fees", () => {
-    const receipt = Effect.runSync(
-      buildReceipt({
+  it.effect("computes exact vendor commissions, withholding, and pro-rata processor fees", () =>
+    Effect.gen(function* () {
+      const receipt = yield* buildReceipt({
         lines: [
           { unitPrice: 10000n, quantity: 1, vendorIndex: 0 },
           { unitPrice: 20000n, quantity: 1, vendorIndex: 1 },
@@ -338,59 +326,62 @@ describe("Marketplace split accounting", () => {
         fee: 0n,
         tip: 0n,
         rounding: 0n,
-      }),
-    );
+      });
 
-    const rules: ReadonlyArray<Marketplace.VendorSplitRule> = [
-      {
-        vendorId: "vendor-a",
-        commissionPercent: 10,
-        commissionFixed: money(100n),
-        facilitatorWithholdsTax: true,
-      },
-      {
-        vendorId: "vendor-b",
-        commissionPercent: 20,
-        commissionFixed: money(0n),
-        facilitatorWithholdsTax: false,
-      },
-    ];
+      const rules: ReadonlyArray<Marketplace.VendorSplitRule> = [
+        {
+          vendorId: "vendor-a",
+          commissionPercent: 10,
+          commissionFixed: money(100n),
+          facilitatorWithholdsTax: true,
+        },
+        {
+          vendorId: "vendor-b",
+          commissionPercent: 20,
+          commissionFixed: money(0n),
+          facilitatorWithholdsTax: false,
+        },
+      ];
 
-    const breakdown = Effect.runSync(
-      Marketplace.splitReceipt(receipt, { "line-1": "vendor-a", "line-2": "vendor-b" }, rules, {
-        percent: 2.9,
-        fixed: money(30n),
-      }),
-    );
+      const breakdown = yield* Marketplace.splitReceipt(
+        receipt,
+        { "line-1": "vendor-a", "line-2": "vendor-b" },
+        rules,
+        {
+          percent: 2.9,
+          fixed: money(30n),
+        },
+      );
 
-    expect(Array.map(breakdown.payouts, (payout) => payout.vendorId)).toEqual([
-      "vendor-a",
-      "vendor-b",
-    ]);
-    expect(Array.map(breakdown.payouts, (payout) => payout.commission.amount)).toEqual([
-      1100n,
-      4000n,
-    ]);
-    expect(Array.map(breakdown.payouts, (payout) => payout.taxWithheld.amount)).toEqual([
-      1000n,
-      0n,
-    ]);
-    expect(Array.map(breakdown.payouts, (payout) => payout.processorFee.amount)).toEqual([
-      329n,
-      658n,
-    ]);
-    expect(Array.map(breakdown.payouts, (payout) => payout.netPayout.amount)).toEqual([
-      8571n,
-      17342n,
-    ]);
-    expect(breakdown.totalPlatformCommission.amount).toBe(5100n);
-    expect(breakdown.totalProcessorFee.amount).toBe(987n);
-    expect(breakdown.facilitatorTaxWithheld.amount).toBe(1000n);
-  });
+      expect(Array.map(breakdown.payouts, (payout) => payout.vendorId)).toEqual([
+        "vendor-a",
+        "vendor-b",
+      ]);
+      expect(Array.map(breakdown.payouts, (payout) => payout.commission.amount)).toEqual([
+        1100n,
+        4000n,
+      ]);
+      expect(Array.map(breakdown.payouts, (payout) => payout.taxWithheld.amount)).toEqual([
+        1000n,
+        0n,
+      ]);
+      expect(Array.map(breakdown.payouts, (payout) => payout.processorFee.amount)).toEqual([
+        329n,
+        658n,
+      ]);
+      expect(Array.map(breakdown.payouts, (payout) => payout.netPayout.amount)).toEqual([
+        8571n,
+        17342n,
+      ]);
+      expect(breakdown.totalPlatformCommission.amount).toBe(5100n);
+      expect(breakdown.totalProcessorFee.amount).toBe(987n);
+      expect(breakdown.facilitatorTaxWithheld.amount).toBe(1000n);
+    }),
+  );
 
-  it("accepts a Map vendor lookup and defaults missing optional rules", () => {
-    const receipt = Effect.runSync(
-      buildReceipt({
+  it.effect("accepts a Map vendor lookup and defaults missing optional rules", () =>
+    Effect.gen(function* () {
+      const receipt = yield* buildReceipt({
         lines: [{ unitPrice: 5000n, quantity: 1, vendorIndex: 0 }],
         rules: [],
         discount: 0n,
@@ -399,30 +390,28 @@ describe("Marketplace split accounting", () => {
         fee: 0n,
         tip: 0n,
         rounding: 0n,
-      }),
-    );
+      });
 
-    const lineVendorMap = new Map<string, string>([["line-1", "vendor-a"]]);
+      const lineVendorMap = new Map<string, string>([["line-1", "vendor-a"]]);
 
-    const breakdown = Effect.runSync(
-      Marketplace.splitReceipt(receipt, lineVendorMap, [
+      const breakdown = yield* Marketplace.splitReceipt(receipt, lineVendorMap, [
         { vendorId: "vendor-a", commissionPercent: 10 },
-      ]),
-    );
+      ]);
 
-    const payout = breakdown.payouts[0];
+      const payout = breakdown.payouts[0];
 
-    expect(payout).toBeDefined();
-    expect(payout?.gross.amount).toBe(5000n);
-    expect(payout?.commission.amount).toBe(500n);
-    expect(payout?.netPayout.amount).toBe(5000n);
-    expect(Money.isZero(breakdown.totalProcessorFee)).toBe(true);
-    expect(Money.isZero(breakdown.facilitatorTaxWithheld)).toBe(true);
-  });
+      expect(payout).toBeDefined();
+      expect(payout?.gross.amount).toBe(5000n);
+      expect(payout?.commission.amount).toBe(500n);
+      expect(payout?.netPayout.amount).toBe(5000n);
+      expect(Money.isZero(breakdown.totalProcessorFee)).toBe(true);
+      expect(Money.isZero(breakdown.facilitatorTaxWithheld)).toBe(true);
+    }),
+  );
 
-  it("withholds included tax when the facilitator is responsible", () => {
-    const receipt = Effect.runSync(
-      buildReceipt({
+  it.effect("withholds included tax when the facilitator is responsible", () =>
+    Effect.gen(function* () {
+      const receipt = yield* buildReceipt({
         lines: [{ unitPrice: 10000n, quantity: 1, vendorIndex: 0 }],
         rules: [],
         discount: 0n,
@@ -431,72 +420,68 @@ describe("Marketplace split accounting", () => {
         fee: 0n,
         tip: 0n,
         rounding: 0n,
-      }),
-    );
+      });
 
-    const breakdown = Effect.runSync(
-      Marketplace.splitReceipt(receipt, { "line-1": "vendor-a" }, [
+      const breakdown = yield* Marketplace.splitReceipt(receipt, { "line-1": "vendor-a" }, [
         { vendorId: "vendor-a", facilitatorWithholdsTax: true },
-      ]),
-    );
+      ]);
 
-    const payout = breakdown.payouts[0];
+      const payout = breakdown.payouts[0];
 
-    const total = Effect.runSync(
-      sumMoney([
+      const total = yield* sumMoney([
         payout?.netPayout ?? money(0n),
         breakdown.totalPlatformCommission,
         breakdown.totalProcessorFee,
         breakdown.facilitatorTaxWithheld,
-      ]),
-    );
+      ]);
 
-    expect(breakdown.facilitatorTaxWithheld.amount).toBe(1000n);
-    expect(payout?.netPayout.amount).toBe(9000n);
-    expect(Money.equal(total, receipt.totals.grandTotal)).toBe(true);
-  });
+      expect(breakdown.facilitatorTaxWithheld.amount).toBe(1000n);
+      expect(payout?.netPayout.amount).toBe(9000n);
+      expect(Money.equal(total, receipt.totals.grandTotal)).toBe(true);
+    }),
+  );
 
-  it("attributes line-scoped tax to the owning vendor", () => {
-    const lines: ReadonlyArray<Model.LineItem> = [
-      Model.LineItem.make({
-        id: "line-1",
-        name: "Item 1",
-        quantity: Count.each(1),
-        unitPrice: money(10000n),
-        modifiers: [],
-      }),
-      Model.LineItem.make({
-        id: "line-2",
-        name: "Item 2",
-        quantity: Count.each(1),
-        unitPrice: money(10000n),
-        modifiers: [],
-      }),
-    ];
+  it.effect("attributes line-scoped tax to the owning vendor", () =>
+    Effect.gen(function* () {
+      const lines: ReadonlyArray<Model.LineItem> = [
+        Model.LineItem.make({
+          id: "line-1",
+          name: "Item 1",
+          quantity: Count.each(1),
+          unitPrice: money(10000n),
+          modifiers: [],
+        }),
+        Model.LineItem.make({
+          id: "line-2",
+          name: "Item 2",
+          quantity: Count.each(1),
+          unitPrice: money(10000n),
+          modifiers: [],
+        }),
+      ];
 
-    const taxLines: ReadonlyArray<Model.TaxLine> = [
-      Model.TaxLine.make({
-        id: "line-1:tax",
-        name: "Tax",
-        rate: 0.1,
-        base: money(10000n),
-        amount: money(1000n),
-        included: false,
-      }),
-    ];
+      const taxLines: ReadonlyArray<Model.TaxLine> = [
+        Model.TaxLine.make({
+          id: "line-1:tax",
+          name: "Tax",
+          rate: 0.1,
+          base: money(10000n),
+          amount: money(1000n),
+          included: false,
+        }),
+      ];
 
-    const state = Model.PricingState.make({
-      currency: USD,
-      lines,
-      adjustments: [],
-      taxLines,
-      fees: [],
-      tips: [],
-      rounding: [],
-    });
+      const state = Model.PricingState.make({
+        currency: USD,
+        lines,
+        adjustments: [],
+        taxLines,
+        fees: [],
+        tips: [],
+        rounding: [],
+      });
 
-    const receipt = Effect.runSync(
-      Ledger.totals(state).pipe(
+      const receipt = yield* Ledger.totals(state).pipe(
         Effect.map((totals) =>
           Model.ReceiptSnapshot.make({
             currency: USD,
@@ -509,25 +494,27 @@ describe("Marketplace split accounting", () => {
             totals,
           }),
         ),
-      ),
-    );
+      );
 
-    const breakdown = Effect.runSync(
-      Marketplace.splitReceipt(receipt, { "line-1": "vendor-a", "line-2": "vendor-b" }, [
-        { vendorId: "vendor-a", facilitatorWithholdsTax: true },
-        { vendorId: "vendor-b", facilitatorWithholdsTax: true },
-      ]),
-    );
+      const breakdown = yield* Marketplace.splitReceipt(
+        receipt,
+        { "line-1": "vendor-a", "line-2": "vendor-b" },
+        [
+          { vendorId: "vendor-a", facilitatorWithholdsTax: true },
+          { vendorId: "vendor-b", facilitatorWithholdsTax: true },
+        ],
+      );
 
-    expect(Array.map(breakdown.payouts, (payout) => payout.taxWithheld.amount)).toEqual([
-      1000n,
-      0n,
-    ]);
-  });
+      expect(Array.map(breakdown.payouts, (payout) => payout.taxWithheld.amount)).toEqual([
+        1000n,
+        0n,
+      ]);
+    }),
+  );
 
-  it("rejects receipts with unmapped lines", () => {
-    const receipt = Effect.runSync(
-      buildReceipt({
+  it.effect("rejects receipts with unmapped lines", () =>
+    Effect.gen(function* () {
+      const receipt = yield* buildReceipt({
         lines: [{ unitPrice: 1000n, quantity: 1, vendorIndex: 0 }],
         rules: [],
         discount: 0n,
@@ -536,13 +523,13 @@ describe("Marketplace split accounting", () => {
         fee: 0n,
         tip: 0n,
         rounding: 0n,
-      }),
-    );
+      });
 
-    const result = Effect.runSync(
-      Marketplace.splitReceipt(receipt, {}, [{ vendorId: "vendor-a" }]).pipe(Effect.exit),
-    );
+      const result = yield* Marketplace.splitReceipt(receipt, {}, [{ vendorId: "vendor-a" }]).pipe(
+        Effect.exit,
+      );
 
-    expect(result._tag).toBe("Failure");
-  });
+      expect(result._tag).toBe("Failure");
+    }),
+  );
 });

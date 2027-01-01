@@ -1,3 +1,4 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
@@ -6,7 +7,7 @@ import * as Equal from "effect/Equal";
 import * as Predicate from "effect/Predicate";
 import * as Rational from "effect/Rational";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
+import { TestClock } from "effect/testing";
 import * as Fx from "../../src/Fx.ts";
 import * as Ledger from "../../src/Ledger.ts";
 import * as Model from "../../src/Model.ts";
@@ -71,119 +72,112 @@ const roundTrip = <A, E>(schema: Schema.Codec<A, E, never, never>, value: A): A 
   return Effect.runSync(Schema.decodeEffect(schema)(encoded));
 };
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-tax-fx",
+describe("tax exemptions and reverse-charge VAT", () => {
+  it.effect("zero-rates EU reverse-charge VAT and records an audit entry", () =>
+    Effect.gen(function* () {
+      const exemption = Tax.reverseChargeExemption({
+        certificateId: "rc-eu-1",
+        regime: "eu",
+        customerVatId: "DE123456789",
+        customerId: "customer-1",
+        jurisdiction: "DE",
+      });
+
+      const state = makeState(EUR, [makeLine("line-1", makeMoney(EUR, 11900n))], exemption);
+      const result = yield* Pipeline.evaluate(Tax.rule(vatTable(0.19)), state);
+      const audit = result.taxAudit?.[0];
+
+      expect(result.taxLines.length).toBe(0);
+      expect((yield* Ledger.tax(result)).amount).toBe(0n);
+      expect((yield* Ledger.grandTotal(result)).amount).toBe(11900n);
+      expect(result.taxAudit?.length).toBe(1);
+      expect(audit?.kind).toBe("reverse-charge");
+      expect(audit?.regime).toBe("eu");
+      expect(audit?.certificateId).toBe("rc-eu-1");
+      expect(audit?.customerVatId).toBe("DE123456789");
+      expect(audit?.base.amount).toBe(11900n);
+      expect(audit?.amount.amount).toBe(0n);
     }),
   );
 
-  expect(result._tag).toBe("Passed");
-};
+  it.effect("zero-rates UK reverse-charge VAT with an audit record", () =>
+    Effect.gen(function* () {
+      const exemption = Tax.reverseChargeExemption({
+        certificateId: "rc-uk-1",
+        regime: "uk",
+        customerVatId: "GB123456789",
+        orderId: "order-1",
+      });
 
-describe("tax exemptions and reverse-charge VAT", () => {
-  it("zero-rates EU reverse-charge VAT and records an audit entry", () => {
-    const exemption = Tax.reverseChargeExemption({
-      certificateId: "rc-eu-1",
-      regime: "eu",
-      customerVatId: "DE123456789",
-      customerId: "customer-1",
-      jurisdiction: "DE",
-    });
+      const state = makeState(GBP, [makeLine("line-1", makeMoney(GBP, 12000n))]);
+      const result = yield* Pipeline.evaluate(Tax.rule(vatTable(0.2), { exemption }), state);
+      const audit = result.taxAudit?.[0];
 
-    const state = makeState(EUR, [makeLine("line-1", makeMoney(EUR, 11900n))], exemption);
-    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(vatTable(0.19)), state));
-    const audit = result.taxAudit?.[0];
+      expect(result.taxLines.length).toBe(0);
+      expect((yield* Ledger.tax(result)).amount).toBe(0n);
+      expect((yield* Ledger.grandTotal(result)).amount).toBe(12000n);
+      expect(audit?.kind).toBe("reverse-charge");
+      expect(audit?.regime).toBe("uk");
+      expect(audit?.certificateId).toBe("rc-uk-1");
+      expect(audit?.amount.amount).toBe(0n);
+    }),
+  );
 
-    expect(result.taxLines.length).toBe(0);
-    expect(Effect.runSync(Ledger.tax(result)).amount).toBe(0n);
-    expect(Effect.runSync(Ledger.grandTotal(result)).amount).toBe(11900n);
-    expect(result.taxAudit?.length).toBe(1);
-    expect(audit?.kind).toBe("reverse-charge");
-    expect(audit?.regime).toBe("eu");
-    expect(audit?.certificateId).toBe("rc-eu-1");
-    expect(audit?.customerVatId).toBe("DE123456789");
-    expect(audit?.base.amount).toBe(11900n);
-    expect(audit?.amount.amount).toBe(0n);
-  });
+  it.effect("zero-rates exempt orders with customer certificate metadata", () =>
+    Effect.gen(function* () {
+      const exemption = Tax.customerExemption({
+        certificateId: "exempt-1",
+        reason: "resale",
+        customerId: "customer-2",
+        jurisdiction: "US",
+      });
 
-  it("zero-rates UK reverse-charge VAT with an audit record", () => {
-    const exemption = Tax.reverseChargeExemption({
-      certificateId: "rc-uk-1",
-      regime: "uk",
-      customerVatId: "GB123456789",
-      orderId: "order-1",
-    });
+      const state = makeState(USD, [
+        makeLine("line-1", makeMoney(USD, 5000n)),
+        makeLine("line-2", makeMoney(USD, 2500n)),
+      ]);
 
-    const state = makeState(GBP, [makeLine("line-1", makeMoney(GBP, 12000n))]);
-    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(vatTable(0.2), { exemption }), state));
-    const audit = result.taxAudit?.[0];
+      const result = yield* Pipeline.evaluate(Tax.rule(exclusiveTable(0.1), { exemption }), state);
 
-    expect(result.taxLines.length).toBe(0);
-    expect(Effect.runSync(Ledger.tax(result)).amount).toBe(0n);
-    expect(Effect.runSync(Ledger.grandTotal(result)).amount).toBe(12000n);
-    expect(audit?.kind).toBe("reverse-charge");
-    expect(audit?.regime).toBe("uk");
-    expect(audit?.certificateId).toBe("rc-uk-1");
-    expect(audit?.amount.amount).toBe(0n);
-  });
+      expect(result.taxLines.length).toBe(0);
+      expect(result.taxAudit?.length).toBe(2);
+      expect(
+        Array.every(
+          result.taxAudit ?? [],
+          (audit) =>
+            audit.kind === "exemption" &&
+            audit.reason === "resale" &&
+            audit.certificateId === "exempt-1" &&
+            audit.scope === "customer" &&
+            Money.isZero(audit.amount),
+        ),
+      ).toBe(true);
+      expect((yield* Ledger.tax(result)).amount).toBe(0n);
+      expect((yield* Ledger.grandTotal(result)).amount).toBe(7500n);
+    }),
+  );
 
-  it("zero-rates exempt orders with customer certificate metadata", () => {
-    const exemption = Tax.customerExemption({
-      certificateId: "exempt-1",
-      reason: "resale",
-      customerId: "customer-2",
-      jurisdiction: "US",
-    });
+  it.effect("attaches exemptions as a pricing rule before tax", () =>
+    Effect.gen(function* () {
+      const exemption = Tax.orderExemption({
+        certificateId: "order-exempt-1",
+        reason: "export",
+        orderId: "order-9",
+      });
 
-    const state = makeState(USD, [
-      makeLine("line-1", makeMoney(USD, 5000n)),
-      makeLine("line-2", makeMoney(USD, 2500n)),
-    ]);
+      const state = makeState(EUR, [makeLine("line-1", makeMoney(EUR, 8000n))]);
 
-    const result = Effect.runSync(
-      Pipeline.evaluate(Tax.rule(exclusiveTable(0.1), { exemption }), state),
-    );
+      const result = yield* Pipeline.evaluate(
+        Rule.sequence([Tax.exempt(exemption), Tax.rule(vatTable(0.19))]),
+        state,
+      );
 
-    expect(result.taxLines.length).toBe(0);
-    expect(result.taxAudit?.length).toBe(2);
-    expect(
-      Array.every(
-        result.taxAudit ?? [],
-        (audit) =>
-          audit.kind === "exemption" &&
-          audit.reason === "resale" &&
-          audit.certificateId === "exempt-1" &&
-          audit.scope === "customer" &&
-          Money.isZero(audit.amount),
-      ),
-    ).toBe(true);
-    expect(Effect.runSync(Ledger.tax(result)).amount).toBe(0n);
-    expect(Effect.runSync(Ledger.grandTotal(result)).amount).toBe(7500n);
-  });
-
-  it("attaches exemptions as a pricing rule before tax", () => {
-    const exemption = Tax.orderExemption({
-      certificateId: "order-exempt-1",
-      reason: "export",
-      orderId: "order-9",
-    });
-
-    const state = makeState(EUR, [makeLine("line-1", makeMoney(EUR, 8000n))]);
-
-    const result = Effect.runSync(
-      Pipeline.evaluate(Rule.sequence([Tax.exempt(exemption), Tax.rule(vatTable(0.19))]), state),
-    );
-
-    expect(result.taxExemption?.certificateId).toBe("order-exempt-1");
-    expect(result.taxLines.length).toBe(0);
-    expect(result.taxAudit?.[0]?.kind).toBe("exemption");
-    expect(result.taxAudit?.[0]?.scope).toBe("order");
-  });
+      expect(result.taxExemption?.certificateId).toBe("order-exempt-1");
+      expect(result.taxLines.length).toBe(0);
+      expect(result.taxAudit?.[0]?.kind).toBe("exemption");
+      expect(result.taxAudit?.[0]?.scope).toBe("order");
+    }),
+  );
 });
 
 interface ExemptionCase {
@@ -248,8 +242,10 @@ const exemptionFor = (value: ExemptionCase): Model.TaxExemption => {
 };
 
 describe("tax exemption properties", () => {
-  it("always zero-rates exempt and reverse-charge orders with audit records", () => {
-    runProperty(exemptionCaseArb, (raw) =>
+  it.effect.prop(
+    "always zero-rates exempt and reverse-charge orders with audit records",
+    { raw: exemptionCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const lines = Array.map(raw.amounts, (amount, index) =>
           makeLine(`line-${index + 1}`, makeMoney(raw.currency, amount)),
@@ -288,145 +284,166 @@ describe("tax exemption properties", () => {
           )
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-tax-fx" } },
+  );
 });
 
 describe("tax exemption expiry and scope validation", () => {
-  it("does not zero-rate expired certificates when asOf is past expiry", () => {
-    const exemption = Tax.orderExemption({
-      certificateId: "expired-1",
-      reason: "resale",
-      orderId: "order-1",
-      expiresAt: DateTime.makeUnsafe("2024-01-01T00:00:00.000Z"),
-    });
+  it.effect("does not zero-rate expired certificates when asOf is past expiry", () =>
+    Effect.gen(function* () {
+      const exemption = Tax.orderExemption({
+        certificateId: "expired-1",
+        reason: "resale",
+        orderId: "order-1",
+        expiresAt: DateTime.makeUnsafe("2024-01-01T00:00:00.000Z"),
+      });
 
-    const state = makeState(EUR, [makeLine("line-1", makeMoney(EUR, 11900n))]);
+      const state = makeState(EUR, [makeLine("line-1", makeMoney(EUR, 11900n))]);
 
-    const result = Effect.runSync(
-      Pipeline.evaluate(
+      const result = yield* Pipeline.evaluate(
         Tax.rule(vatTable(0.19), {
           exemption,
           asOf: DateTime.makeUnsafe("2025-01-01T00:00:00.000Z"),
         }),
         state,
-      ),
-    );
+      );
 
-    expect(result.taxLines.length).toBe(1);
-    expect(result.taxLines[0]?.amount.amount).toBe(1900n);
-    expect(result.taxAudit).toEqual([]);
-  });
+      expect(result.taxLines.length).toBe(1);
+      expect(result.taxLines[0]?.amount.amount).toBe(1900n);
+      expect(result.taxAudit).toEqual([]);
+    }),
+  );
 
-  it("checks expiry against the Clock when asOf is omitted", () => {
-    const expired = Tax.orderExemption({
-      certificateId: "expired-clock",
-      reason: "resale",
-      orderId: "order-1",
-      expiresAt: DateTime.makeUnsafe("2000-01-01T00:00:00.000Z"),
-    });
+  it.effect("checks expiry against the Clock when asOf is omitted", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(
+        DateTime.makeUnsafe("2025-01-01T00:00:00.000Z").pipe(DateTime.toEpochMillis),
+      );
 
-    const future = Tax.orderExemption({
-      certificateId: "future-clock",
-      reason: "resale",
-      orderId: "order-2",
-      expiresAt: DateTime.makeUnsafe("2999-01-01T00:00:00.000Z"),
-    });
+      const expired = Tax.orderExemption({
+        certificateId: "expired-clock",
+        reason: "resale",
+        orderId: "order-1",
+        expiresAt: DateTime.makeUnsafe("2000-01-01T00:00:00.000Z"),
+      });
 
-    const state = makeState(EUR, [makeLine("line-1", makeMoney(EUR, 11900n))]);
+      const future = Tax.orderExemption({
+        certificateId: "future-clock",
+        reason: "resale",
+        orderId: "order-2",
+        expiresAt: DateTime.makeUnsafe("2999-01-01T00:00:00.000Z"),
+      });
 
-    const expiredResult = Effect.runSync(
-      Pipeline.evaluate(Tax.rule(vatTable(0.19), { exemption: expired }), state),
-    );
+      const state = makeState(EUR, [makeLine("line-1", makeMoney(EUR, 11900n))]);
 
-    const futureResult = Effect.runSync(
-      Pipeline.evaluate(Tax.rule(vatTable(0.19), { exemption: future }), state),
-    );
+      const expiredResult = yield* Pipeline.evaluate(
+        Tax.rule(vatTable(0.19), { exemption: expired }),
+        state,
+      );
 
-    expect(expiredResult.taxLines.length).toBe(1);
-    expect(expiredResult.taxLines[0]?.amount.amount).toBe(1900n);
-    expect(futureResult.taxLines.length).toBe(0);
-    expect(futureResult.taxAudit?.[0]?.kind).toBe("exemption");
-  });
+      const futureResult = yield* Pipeline.evaluate(
+        Tax.rule(vatTable(0.19), { exemption: future }),
+        state,
+      );
 
-  it("rejects certificates whose scope does not match their identities", () => {
-    const wrongCustomerScope = Tax.exemption({
-      certificateId: "scope-customer",
-      reason: "resale",
-      scope: "customer",
-      orderId: "order-1",
-    });
+      expect(expiredResult.taxLines.length).toBe(1);
+      expect(expiredResult.taxLines[0]?.amount.amount).toBe(1900n);
+      expect(futureResult.taxLines.length).toBe(0);
+      expect(futureResult.taxAudit?.[0]?.kind).toBe("exemption");
+    }),
+  );
 
-    const wrongOrderScope = Tax.exemption({
-      certificateId: "scope-order",
-      reason: "resale",
-      scope: "order",
-      customerId: "customer-1",
-    });
+  it.effect("rejects certificates whose scope does not match their identities", () =>
+    Effect.gen(function* () {
+      const wrongCustomerScope = Tax.exemption({
+        certificateId: "scope-customer",
+        reason: "resale",
+        scope: "customer",
+        orderId: "order-1",
+      });
 
-    const state = makeState(USD, [makeLine("line-1", makeMoney(USD, 10000n))]);
+      const wrongOrderScope = Tax.exemption({
+        certificateId: "scope-order",
+        reason: "resale",
+        scope: "order",
+        customerId: "customer-1",
+      });
 
-    const customerResult = Effect.runSync(
-      Pipeline.evaluate(Tax.rule(exclusiveTable(0.1), { exemption: wrongCustomerScope }), state),
-    );
+      const state = makeState(USD, [makeLine("line-1", makeMoney(USD, 10000n))]);
 
-    const orderResult = Effect.runSync(
-      Pipeline.evaluate(Tax.rule(exclusiveTable(0.1), { exemption: wrongOrderScope }), state),
-    );
+      const customerResult = yield* Pipeline.evaluate(
+        Tax.rule(exclusiveTable(0.1), { exemption: wrongCustomerScope }),
+        state,
+      );
 
-    expect(customerResult.taxLines.length).toBe(1);
-    expect(customerResult.taxLines[0]?.amount.amount).toBe(1000n);
-    expect(customerResult.taxAudit).toEqual([]);
-    expect(orderResult.taxLines.length).toBe(1);
-    expect(orderResult.taxLines[0]?.amount.amount).toBe(1000n);
-    expect(orderResult.taxAudit).toEqual([]);
-  });
+      const orderResult = yield* Pipeline.evaluate(
+        Tax.rule(exclusiveTable(0.1), { exemption: wrongOrderScope }),
+        state,
+      );
+
+      expect(customerResult.taxLines.length).toBe(1);
+      expect(customerResult.taxLines[0]?.amount.amount).toBe(1000n);
+      expect(customerResult.taxAudit).toEqual([]);
+      expect(orderResult.taxLines.length).toBe(1);
+      expect(orderResult.taxLines[0]?.amount.amount).toBe(1000n);
+      expect(orderResult.taxAudit).toEqual([]);
+    }),
+  );
 });
 
 describe("shelf-price-locked tax-inclusive calculation", () => {
-  it("backs VAT out while keeping the shelf price fixed", () => {
-    const shelfPrice = makeMoney(GBP, 12000n);
-    const breakdown = Effect.runSync(Tax.shelfPriceInclusive(shelfPrice, 0.2));
+  it.effect("backs VAT out while keeping the shelf price fixed", () =>
+    Effect.gen(function* () {
+      const shelfPrice = makeMoney(GBP, 12000n);
+      const breakdown = yield* Tax.shelfPriceInclusive(shelfPrice, 0.2);
 
-    expect(breakdown.locked).toBe(true);
-    expect(breakdown.shelfPrice.amount).toBe(12000n);
-    expect(breakdown.net.amount).toBe(10000n);
-    expect(breakdown.tax.amount).toBe(2000n);
-    expect(breakdown.net.amount + breakdown.tax.amount).toBe(breakdown.shelfPrice.amount);
-  });
+      expect(breakdown.locked).toBe(true);
+      expect(breakdown.shelfPrice.amount).toBe(12000n);
+      expect(breakdown.net.amount).toBe(10000n);
+      expect(breakdown.tax.amount).toBe(2000n);
+      expect(breakdown.net.amount + breakdown.tax.amount).toBe(breakdown.shelfPrice.amount);
+    }),
+  );
 
-  it("locks the shelf price even when configured rates are exclusive", () => {
-    const state = makeState(GBP, [makeLine("line-1", makeMoney(GBP, 12000n))]);
+  it.effect("locks the shelf price even when configured rates are exclusive", () =>
+    Effect.gen(function* () {
+      const state = makeState(GBP, [makeLine("line-1", makeMoney(GBP, 12000n))]);
 
-    const result = Effect.runSync(
-      Pipeline.evaluate(Tax.rule(exclusiveTable(0.2), { shelfPriceLocked: true }), state),
-    );
+      const result = yield* Pipeline.evaluate(
+        Tax.rule(exclusiveTable(0.2), { shelfPriceLocked: true }),
+        state,
+      );
 
-    const taxLine = result.taxLines[0];
+      const taxLine = result.taxLines[0];
 
-    expect(taxLine?.included).toBe(true);
-    expect(taxLine?.base.amount).toBe(10000n);
-    expect(taxLine?.amount.amount).toBe(2000n);
-    expect(Effect.runSync(Ledger.grandTotal(result)).amount).toBe(12000n);
-  });
+      expect(taxLine?.included).toBe(true);
+      expect(taxLine?.base.amount).toBe(10000n);
+      expect(taxLine?.amount.amount).toBe(2000n);
+      expect((yield* Ledger.grandTotal(result)).amount).toBe(12000n);
+    }),
+  );
 
-  it("keeps shelf price locked across different VAT rates", () => {
-    const state = makeState(GBP, [makeLine("line-1", makeMoney(GBP, 12000n))]);
+  it.effect("keeps shelf price locked across different VAT rates", () =>
+    Effect.gen(function* () {
+      const state = makeState(GBP, [makeLine("line-1", makeMoney(GBP, 12000n))]);
 
-    const at20 = Effect.runSync(
-      Pipeline.evaluate(Tax.rule(exclusiveTable(0.2), { shelfPriceLocked: true }), state),
-    );
+      const at20 = yield* Pipeline.evaluate(
+        Tax.rule(exclusiveTable(0.2), { shelfPriceLocked: true }),
+        state,
+      );
 
-    const at25 = Effect.runSync(
-      Pipeline.evaluate(Tax.rule(exclusiveTable(0.25), { shelfPriceLocked: true }), state),
-    );
+      const at25 = yield* Pipeline.evaluate(
+        Tax.rule(exclusiveTable(0.25), { shelfPriceLocked: true }),
+        state,
+      );
 
-    expect(Effect.runSync(Ledger.grandTotal(at20)).amount).toBe(12000n);
-    expect(Effect.runSync(Ledger.grandTotal(at25)).amount).toBe(12000n);
-    expect(at20.taxLines[0]?.amount.amount).toBe(2000n);
-    expect(at25.taxLines[0]?.amount.amount).toBe(2400n);
-    expect(at25.taxLines[0]?.base.amount).toBe(9600n);
-  });
+      expect((yield* Ledger.grandTotal(at20)).amount).toBe(12000n);
+      expect((yield* Ledger.grandTotal(at25)).amount).toBe(12000n);
+      expect(at20.taxLines[0]?.amount.amount).toBe(2000n);
+      expect(at25.taxLines[0]?.amount.amount).toBe(2400n);
+      expect(at25.taxLines[0]?.base.amount).toBe(9600n);
+    }),
+  );
 });
 
 interface ShelfCase {
@@ -449,8 +466,10 @@ const shelfCaseArb: Arbitrary.Arbitrary<ShelfCase> = Arbitrary.map(
 );
 
 describe("shelf-price lock properties", () => {
-  it("preserves total shelf price and exact net-plus-tax decomposition", () => {
-    runProperty(shelfCaseArb, (raw) =>
+  it.effect.prop(
+    "preserves total shelf price and exact net-plus-tax decomposition",
+    { raw: shelfCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const state = Model.PricingState.make({
           currency: GBP,
@@ -495,8 +514,8 @@ describe("shelf-price lock properties", () => {
           })
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-tax-fx" } },
+  );
 });
 
 describe("FX snapshots and conversions", () => {
@@ -553,55 +572,59 @@ describe("FX snapshots and conversions", () => {
     expect(Equal.equals(decoded, exact)).toBe(true);
   });
 
-  it("converts presentment to settlement and back", () => {
-    const presentment = makeMoney(USD, 10000n);
-    const settlement = Effect.runSync(Fx.toSettlement(fx, presentment));
-    const back = Effect.runSync(Fx.toPresentment(fx, settlement));
+  it.effect("converts presentment to settlement and back", () =>
+    Effect.gen(function* () {
+      const presentment = makeMoney(USD, 10000n);
+      const settlement = yield* Fx.toSettlement(fx, presentment);
+      const back = yield* Fx.toPresentment(fx, settlement);
 
-    expect(settlement.currency.code).toBe("EUR");
-    expect(settlement.amount).toBe(9000n);
-    expect(back.currency.code).toBe("USD");
-    expect(back.amount).toBe(10000n);
-    expect(Effect.runSync(Fx.convert(presentment, fx)).amount).toBe(9000n);
-    expect(Effect.runSync(Fx.convert(fx, settlement)).amount).toBe(10000n);
-  });
+      expect(settlement.currency.code).toBe("EUR");
+      expect(settlement.amount).toBe(9000n);
+      expect(back.currency.code).toBe("USD");
+      expect(back.amount).toBe(10000n);
+      expect((yield* Fx.convert(presentment, fx)).amount).toBe(9000n);
+      expect((yield* Fx.convert(fx, settlement)).amount).toBe(10000n);
+    }),
+  );
 
-  it("uses original rate or spot rate for refunds per policy", () => {
-    const spotPolicy = Fx.snapshot({
-      presentmentCurrency: USD,
-      settlementCurrency: EUR,
-      rate,
-      refundPolicy: "spot-rate",
-    });
+  it.effect("uses original rate or spot rate for refunds per policy", () =>
+    Effect.gen(function* () {
+      const spotPolicy = Fx.snapshot({
+        presentmentCurrency: USD,
+        settlementCurrency: EUR,
+        rate,
+        refundPolicy: "spot-rate",
+      });
 
-    const spotRate = Rational.makeUnsafe(1n, 1n);
-    const presentment = makeMoney(USD, 10000n);
+      const spotRate = Rational.makeUnsafe(1n, 1n);
+      const presentment = makeMoney(USD, 10000n);
 
-    expect(Effect.runSync(Fx.refundToSettlement(fx, presentment, spotRate)).amount).toBe(9000n);
-    expect(Effect.runSync(Fx.refundToSettlement(spotPolicy, presentment, spotRate)).amount).toBe(
-      10000n,
-    );
-    const spotWithoutRate = Effect.runSync(Fx.refundRate(spotPolicy).pipe(Effect.flip));
+      expect((yield* Fx.refundToSettlement(fx, presentment, spotRate)).amount).toBe(9000n);
+      expect((yield* Fx.refundToSettlement(spotPolicy, presentment, spotRate)).amount).toBe(10000n);
+      const spotWithoutRate = yield* Fx.refundRate(spotPolicy).pipe(Effect.flip);
 
-    expect(Predicate.isTagged(spotWithoutRate, "InvalidPricingStateError")).toBe(true);
-  });
+      expect(Predicate.isTagged(spotWithoutRate, "InvalidPricingStateError")).toBe(true);
+    }),
+  );
 
-  it("rejects currency mismatches and non-positive rates", () => {
-    const mismatch = Effect.runSync(Fx.toSettlement(fx, makeMoney(EUR, 1000n)).pipe(Effect.flip));
+  it.effect("rejects currency mismatches and non-positive rates", () =>
+    Effect.gen(function* () {
+      const mismatch = yield* Fx.toSettlement(fx, makeMoney(EUR, 1000n)).pipe(Effect.flip);
 
-    expect(Predicate.isTagged(mismatch, "CurrencyMismatchError")).toBe(true);
+      expect(Predicate.isTagged(mismatch, "CurrencyMismatchError")).toBe(true);
 
-    const invalid = Fx.snapshot({
-      presentmentCurrency: USD,
-      settlementCurrency: EUR,
-      rate: Rational.makeUnsafe(0n, 1n),
-      refundPolicy: "original-rate",
-    });
+      const invalid = Fx.snapshot({
+        presentmentCurrency: USD,
+        settlementCurrency: EUR,
+        rate: Rational.makeUnsafe(0n, 1n),
+        refundPolicy: "original-rate",
+      });
 
-    const zero = Effect.runSync(Fx.toSettlement(invalid, makeMoney(USD, 1000n)).pipe(Effect.flip));
+      const zero = yield* Fx.toSettlement(invalid, makeMoney(USD, 1000n)).pipe(Effect.flip);
 
-    expect(Predicate.isTagged(zero, "InvalidPricingStateError")).toBe(true);
-  });
+      expect(Predicate.isTagged(zero, "InvalidPricingStateError")).toBe(true);
+    }),
+  );
 });
 
 interface FxCase {
@@ -637,8 +660,10 @@ const fxCaseArb: Arbitrary.Arbitrary<FxCase> = Arbitrary.map(
 );
 
 describe("FX conversion properties", () => {
-  it("matches exact rational conversion and preserves currency direction", () => {
-    runProperty(fxCaseArb, (raw) =>
+  it.effect.prop(
+    "matches exact rational conversion and preserves currency direction",
+    { raw: fxCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const rate = Rational.makeUnsafe(raw.numerator, raw.denominator);
 
@@ -665,11 +690,13 @@ describe("FX conversion properties", () => {
           Equal.equals(refundRate, rate)
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-tax-fx" } },
+  );
 
-  it("converts zero exactly and respects spot refund rates", () => {
-    runProperty(fxCaseArb, (raw) =>
+  it.effect.prop(
+    "converts zero exactly and respects spot refund rates",
+    { raw: fxCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const rate = Rational.makeUnsafe(raw.numerator, raw.denominator);
         const spot = Rational.makeUnsafe(raw.denominator, raw.numerator);
@@ -702,6 +729,6 @@ describe("FX conversion properties", () => {
           Money.equal(spotRefund, expectedSpot)
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-tax-fx" } },
+  );
 });

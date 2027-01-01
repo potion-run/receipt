@@ -1,3 +1,4 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
@@ -6,7 +7,6 @@ import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
-import { describe, expect, it } from "vitest";
 import * as Model from "../../src/Model.ts";
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary and effect/testing are pinned test APIs
 import { USD } from "../../src/money/currencies/USD.ts";
@@ -110,217 +110,228 @@ const makeState = (lines: ReadonlyArray<Model.LineItem>): Model.PricingState =>
   });
 
 describe("PriceList resolution", () => {
-  it("filters entries by sku, channel, and customer group and selects the lowest price", () => {
-    const list = PriceList.PriceList.make({
-      entries: [
-        entry("base", "COFFEE", 500n),
-        channelEntry("web", "COFFEE", 450n, "web"),
-        groupEntry("vip", "COFFEE", 400n, "vip"),
-        scopedEntry("web-vip", "COFFEE", 380n, "web", "vip"),
-        entry("tea", "TEA", 100n),
-      ],
-    });
+  it.effect(
+    "filters entries by sku, channel, and customer group and selects the lowest price",
+    () =>
+      Effect.gen(function* () {
+        const list = PriceList.PriceList.make({
+          entries: [
+            entry("base", "COFFEE", 500n),
+            channelEntry("web", "COFFEE", 450n, "web"),
+            groupEntry("vip", "COFFEE", 400n, "vip"),
+            scopedEntry("web-vip", "COFFEE", 380n, "web", "vip"),
+            entry("tea", "TEA", 100n),
+          ],
+        });
 
-    const webVip = Effect.runSync(
-      PriceList.resolveEntry(
+        const webVip = yield* PriceList.resolveEntry(
+          list,
+          "COFFEE",
+          PriceList.PriceContext.make({ channel: "web", customerGroup: "vip" }),
+        );
+
+        const webOnly = yield* PriceList.resolveEntry(
+          list,
+          "COFFEE",
+          PriceList.PriceContext.make({ channel: "web" }),
+        );
+
+        const vipOnly = yield* PriceList.resolveEntry(
+          list,
+          "COFFEE",
+          PriceList.PriceContext.make({ customerGroup: "vip" }),
+        );
+
+        const base = yield* PriceList.resolveEntry(list, "COFFEE", PriceList.PriceContext.make({}));
+
+        const store = yield* PriceList.resolveEntry(
+          list,
+          "COFFEE",
+          PriceList.PriceContext.make({ channel: "store" }),
+        );
+
+        const price = yield* PriceList.resolvePrice(
+          list,
+          "COFFEE",
+          PriceList.PriceContext.make({ channel: "web", customerGroup: "vip" }),
+        );
+
+        expect(Option.getOrUndefined(webVip)?.id).toBe("web-vip");
+        expect(Option.getOrUndefined(webVip)?.unitPrice.amount).toBe(380n);
+        expect(Option.getOrUndefined(webOnly)?.id).toBe("web");
+        expect(Option.getOrUndefined(vipOnly)?.id).toBe("vip");
+        expect(Option.getOrUndefined(base)?.id).toBe("base");
+        expect(Option.getOrUndefined(store)?.id).toBe("base");
+        expect(Option.getOrUndefined(price)?.amount).toBe(380n);
+
+        const missingEntry = yield* PriceList.resolveEntry(
+          list,
+          "MISSING",
+          PriceList.PriceContext.make({}),
+        );
+
+        expect(Option.isNone(missingEntry)).toBe(true);
+      }),
+  );
+
+  it.effect("uses priority with a lowest-price tie break and ignores ineligible entries", () =>
+    Effect.gen(function* () {
+      const list = PriceList.PriceList.make({
+        entries: [
+          entry("low", "TEA", 100n, 1),
+          entry("mid", "TEA", 300n, 5),
+          entry("high-expensive", "TEA", 500n, 10),
+          entry("high-cheaper", "TEA", 450n, 10),
+          channelEntry("channel-high", "TEA", 50n, "web", 100),
+        ],
+      });
+
+      const lowest = yield* PriceList.resolveEntry(
         list,
-        "COFFEE",
-        PriceList.PriceContext.make({ channel: "web", customerGroup: "vip" }),
-      ),
-    );
+        "TEA",
+        PriceList.PriceContext.make({}),
+        "lowest",
+      );
 
-    const webOnly = Effect.runSync(
-      PriceList.resolveEntry(list, "COFFEE", PriceList.PriceContext.make({ channel: "web" })),
-    );
-
-    const vipOnly = Effect.runSync(
-      PriceList.resolveEntry(list, "COFFEE", PriceList.PriceContext.make({ customerGroup: "vip" })),
-    );
-
-    const base = Effect.runSync(
-      PriceList.resolveEntry(list, "COFFEE", PriceList.PriceContext.make({})),
-    );
-
-    const store = Effect.runSync(
-      PriceList.resolveEntry(list, "COFFEE", PriceList.PriceContext.make({ channel: "store" })),
-    );
-
-    const price = Effect.runSync(
-      PriceList.resolvePrice(
+      const priority = yield* PriceList.resolveEntry(
         list,
-        "COFFEE",
-        PriceList.PriceContext.make({ channel: "web", customerGroup: "vip" }),
-      ),
-    );
+        "TEA",
+        PriceList.PriceContext.make({}),
+        "priority",
+      );
 
-    expect(Option.getOrUndefined(webVip)?.id).toBe("web-vip");
-    expect(Option.getOrUndefined(webVip)?.unitPrice.amount).toBe(380n);
-    expect(Option.getOrUndefined(webOnly)?.id).toBe("web");
-    expect(Option.getOrUndefined(vipOnly)?.id).toBe("vip");
-    expect(Option.getOrUndefined(base)?.id).toBe("base");
-    expect(Option.getOrUndefined(store)?.id).toBe("base");
-    expect(Option.getOrUndefined(price)?.amount).toBe(380n);
-    expect(
-      Option.isNone(
-        Effect.runSync(PriceList.resolveEntry(list, "MISSING", PriceList.PriceContext.make({}))),
-      ),
-    ).toBe(true);
-  });
-
-  it("uses priority with a lowest-price tie break and ignores ineligible entries", () => {
-    const list = PriceList.PriceList.make({
-      entries: [
-        entry("low", "TEA", 100n, 1),
-        entry("mid", "TEA", 300n, 5),
-        entry("high-expensive", "TEA", 500n, 10),
-        entry("high-cheaper", "TEA", 450n, 10),
-        channelEntry("channel-high", "TEA", 50n, "web", 100),
-      ],
-    });
-
-    const lowest = Effect.runSync(
-      PriceList.resolveEntry(list, "TEA", PriceList.PriceContext.make({}), "lowest"),
-    );
-
-    const priority = Effect.runSync(
-      PriceList.resolveEntry(list, "TEA", PriceList.PriceContext.make({}), "priority"),
-    );
-
-    const channelPriority = Effect.runSync(
-      PriceList.resolveEntry(
+      const channelPriority = yield* PriceList.resolveEntry(
         list,
         "TEA",
         PriceList.PriceContext.make({ channel: "web" }),
         "priority",
-      ),
-    );
+      );
 
-    expect(Option.getOrUndefined(lowest)?.id).toBe("low");
-    expect(Option.getOrUndefined(priority)?.id).toBe("high-cheaper");
-    expect(Option.getOrUndefined(channelPriority)?.id).toBe("channel-high");
-  });
+      expect(Option.getOrUndefined(lowest)?.id).toBe("low");
+      expect(Option.getOrUndefined(priority)?.id).toBe("high-cheaper");
+      expect(Option.getOrUndefined(channelPriority)?.id).toBe("channel-high");
+    }),
+  );
 
-  it("matches DateTime windows against the context window", () => {
-    const happyHour = PriceList.PriceEntry.make({
-      id: "happy",
-      sku: "WINE",
-      unitPrice: money(900n),
-      priority: 10,
-      window: makeWindow("2025-01-01T15:00:00.000Z", "2025-01-01T17:00:00.000Z"),
-    });
+  it.effect("matches DateTime windows against the context window", () =>
+    Effect.gen(function* () {
+      const happyHour = PriceList.PriceEntry.make({
+        id: "happy",
+        sku: "WINE",
+        unitPrice: money(900n),
+        priority: 10,
+        window: makeWindow("2025-01-01T15:00:00.000Z", "2025-01-01T17:00:00.000Z"),
+      });
 
-    const list = PriceList.PriceList.make({
-      entries: [entry("regular", "WINE", 1500n), happyHour],
-    });
+      const list = PriceList.PriceList.make({
+        entries: [entry("regular", "WINE", 1500n), happyHour],
+      });
 
-    const during = Effect.runSync(
-      PriceList.resolveEntry(
+      const during = yield* PriceList.resolveEntry(
         list,
         "WINE",
         PriceList.PriceContext.make({
           window: makeWindow("2025-01-01T16:00:00.000Z", "2025-01-01T16:30:00.000Z"),
         }),
-      ),
-    );
+      );
 
-    const outside = Effect.runSync(
-      PriceList.resolveEntry(
+      const outside = yield* PriceList.resolveEntry(
         list,
         "WINE",
         PriceList.PriceContext.make({
           window: makeWindow("2025-01-01T14:00:00.000Z", "2025-01-01T14:30:00.000Z"),
         }),
-      ),
-    );
+      );
 
-    const pricedWindow = Effect.runSync(
-      PriceList.resolveEntry(
+      const pricedWindow = yield* PriceList.resolveEntry(
         list,
         "WINE",
         PriceList.PriceContext.make({
           window: makeWindow("2025-01-01T16:00:00.000Z", "2025-01-01T16:30:00.000Z"),
         }),
-      ),
-    );
+      );
 
-    expect(Option.getOrUndefined(during)?.id).toBe("happy");
-    expect(Option.getOrUndefined(outside)?.id).toBe("regular");
-    expect(Option.getOrUndefined(pricedWindow)?.unitPrice.amount).toBe(900n);
-  });
+      expect(Option.getOrUndefined(during)?.id).toBe("happy");
+      expect(Option.getOrUndefined(outside)?.id).toBe("regular");
+      expect(Option.getOrUndefined(pricedWindow)?.unitPrice.amount).toBe(900n);
+    }),
+  );
 
-  it("resolves and overrides matching line unit prices with a PricingRule", () => {
-    const list = PriceList.PriceList.make({
-      entries: [
-        entry("base", "COFFEE", 500n),
-        scopedEntry("web-vip", "COFFEE", 380n, "web", "vip"),
-      ],
-    });
+  it.effect("resolves and overrides matching line unit prices with a PricingRule", () =>
+    Effect.gen(function* () {
+      const list = PriceList.PriceList.make({
+        entries: [
+          entry("base", "COFFEE", 500n),
+          scopedEntry("web-vip", "COFFEE", 380n, "web", "vip"),
+        ],
+      });
 
-    const discountedLine = Model.LineItem.make({
-      id: "line-1",
-      sku: "COFFEE",
-      name: "Coffee",
-      quantity: Count.each(2),
-      unitPrice: money(500n),
-      modifiers: [],
-      tags: ["featured"],
-      seat: "seat-1",
-      course: "main",
-      isDiscountable: false,
-      isTaxExempt: true,
-    });
+      const discountedLine = Model.LineItem.make({
+        id: "line-1",
+        sku: "COFFEE",
+        name: "Coffee",
+        quantity: Count.each(2),
+        unitPrice: money(500n),
+        modifiers: [],
+        tags: ["featured"],
+        seat: "seat-1",
+        course: "main",
+        isDiscountable: false,
+        isTaxExempt: true,
+      });
 
-    const lines = [discountedLine, makeLine("line-2", 700n), makeLine("line-3", 200n, "TEA")];
+      const lines = [discountedLine, makeLine("line-2", 700n), makeLine("line-3", 200n, "TEA")];
 
-    const state = makeState(lines);
+      const state = makeState(lines);
 
-    const priceRule = PriceList.rule(
-      list,
-      PriceList.PriceContext.make({ channel: "web", customerGroup: "vip" }),
-      "lowest",
-    );
+      const priceRule = PriceList.rule(
+        list,
+        PriceList.PriceContext.make({ channel: "web", customerGroup: "vip" }),
+        "lowest",
+      );
 
-    const result = Effect.runSync(Pipeline.evaluate(priceRule, state));
-    const updated = result.lines[0];
+      const result = yield* Pipeline.evaluate(priceRule, state);
+      const updated = result.lines[0];
 
-    expect(updated?.unitPrice.amount).toBe(380n);
-    expect(updated?.quantity).toBe(discountedLine.quantity);
-    expect(updated?.tags).toEqual(["featured"]);
-    expect(updated?.seat).toBe("seat-1");
-    expect(updated?.course).toBe("main");
-    expect(updated?.isDiscountable).toBe(false);
-    expect(updated?.isTaxExempt).toBe(true);
-    expect(result.lines[1]?.unitPrice.amount).toBe(700n);
-    expect(result.lines[2]?.unitPrice.amount).toBe(200n);
-    expect(Equal.equals(state, makeState(lines))).toBe(true);
-  });
+      expect(updated?.unitPrice.amount).toBe(380n);
+      expect(updated?.quantity).toBe(discountedLine.quantity);
+      expect(updated?.tags).toEqual(["featured"]);
+      expect(updated?.seat).toBe("seat-1");
+      expect(updated?.course).toBe("main");
+      expect(updated?.isDiscountable).toBe(false);
+      expect(updated?.isTaxExempt).toBe(true);
+      expect(result.lines[1]?.unitPrice.amount).toBe(700n);
+      expect(result.lines[2]?.unitPrice.amount).toBe(200n);
+      expect(Equal.equals(state, makeState(lines))).toBe(true);
+    }),
+  );
 });
 
 describe("PriceList happy-hour clock windows", () => {
-  it("resolves time-windowed prices across TestClock transitions", () => {
-    const list = PriceList.PriceList.make({
-      entries: [
-        entry("regular", "WINE", 1500n),
-        PriceList.PriceEntry.make({
-          id: "happy-hour",
-          sku: "WINE",
-          unitPrice: money(900n),
-          priority: 10,
-          channel: "dine-in",
-          window: makeWindow("2025-01-01T15:00:00.000Z", "2025-01-01T17:00:00.000Z"),
-        }),
-      ],
-    });
+  it.effect("resolves time-windowed prices across TestClock transitions", () =>
+    Effect.gen(function* () {
+      const list = PriceList.PriceList.make({
+        entries: [
+          entry("regular", "WINE", 1500n),
+          PriceList.PriceEntry.make({
+            id: "happy-hour",
+            sku: "WINE",
+            unitPrice: money(900n),
+            priority: 10,
+            channel: "dine-in",
+            window: makeWindow("2025-01-01T15:00:00.000Z", "2025-01-01T17:00:00.000Z"),
+          }),
+        ],
+      });
 
-    const state = makeState([makeLine("line-1", 1500n, "WINE", 2)]);
+      const state = makeState([makeLine("line-1", 1500n, "WINE", 2)]);
 
-    const priceRule = PriceList.rule(
-      list,
-      PriceList.PriceContext.make({ channel: "dine-in" }),
-      "lowest",
-    );
+      const priceRule = PriceList.rule(
+        list,
+        PriceList.PriceContext.make({ channel: "dine-in" }),
+        "lowest",
+      );
 
-    const program = Effect.gen(function* () {
       yield* TestClock.setTime(
         DateTime.makeUnsafe("2025-01-01T14:00:00.000Z").pipe(DateTime.toEpochMillis),
       );
@@ -335,19 +346,15 @@ describe("PriceList happy-hour clock windows", () => {
       yield* TestClock.adjust("1 minute");
       const after = yield* Pipeline.evaluate(priceRule, state);
 
-      return [
+      expect([
         before.lines[0]?.unitPrice.amount,
         start.lines[0]?.unitPrice.amount,
         middle.lines[0]?.unitPrice.amount,
         end.lines[0]?.unitPrice.amount,
         after.lines[0]?.unitPrice.amount,
-      ] as const;
-    });
-
-    return Effect.runPromise(Effect.provide(program, TestClock.layer())).then((prices) => {
-      expect(prices).toEqual([1500n, 900n, 900n, 900n, 1500n]);
-    });
-  });
+      ]).toEqual([1500n, 900n, 900n, 900n, 1500n]);
+    }),
+  );
 });
 
 interface RawEntry {
@@ -392,23 +399,11 @@ const channels: ReadonlyArray<string> = ["web", "store"];
 
 const groups: ReadonlyArray<string> = ["retail", "vip"];
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 50,
-      seed: "recipt-core-price-list",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
-
 describe("PriceList property invariants", () => {
-  it("lowest never resolves above any eligible entry price", () => {
-    runProperty(lowestCaseArb, (testCase) =>
+  it.effect.prop(
+    "lowest never resolves above any eligible entry price",
+    { testCase: lowestCaseArb },
+    ({ testCase }) =>
       Effect.gen(function* () {
         const context = PriceList.PriceContext.make({
           channel: channels[testCase.channelIndex],
@@ -451,6 +446,6 @@ describe("PriceList property invariants", () => {
           Array.some(eligible, (candidate) => candidate.id === winner.id)
         );
       }),
-    );
-  });
+    { arbitrary: { runs: 50, seed: "recipt-core-price-list" } },
+  );
 });

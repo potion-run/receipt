@@ -1,7 +1,8 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Array from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
-import { describe, expect, it } from "vitest";
 import * as CashRounding from "../../src/CashRounding.ts";
 import * as Model from "../../src/Model.ts";
 import { CAD } from "../../src/money/currencies/CAD.ts";
@@ -252,13 +253,13 @@ describe("ReceiptText", () => {
     expect(lines.at(-1)).toBe(Str.repeat("A", 24));
   });
 
-  it("renders external tender labels and references", () => {
-    const { receipt } = buildEcommerce();
-    const externalAmount = makeUsd(3000n);
-    const remaining = Effect.runSync(Money.subtract(receipt.totals.grandTotal, externalAmount));
+  it.effect("renders external tender labels and references", () =>
+    Effect.gen(function* () {
+      const { receipt } = buildEcommerce();
+      const externalAmount = makeUsd(3000n);
+      const remaining = yield* Money.subtract(receipt.totals.grandTotal, externalAmount);
 
-    const settlement = Effect.runSync(
-      Ecommerce.settle(receipt, [
+      const settlement = yield* Ecommerce.settle(receipt, [
         Tender.External.make({
           id: "external-qr",
           method: "lanka-qr",
@@ -271,16 +272,16 @@ describe("ReceiptText", () => {
           method: "upi",
           amount: remaining,
         }),
-      ]),
-    );
+      ]);
 
-    const lines = ReceiptText.render(receipt, { width: 42 }, settlement);
-    const rendered = Array.join(lines, "\n");
+      const lines = ReceiptText.render(receipt, { width: 42 }, settlement);
+      const rendered = Array.join(lines, "\n");
 
-    assertWidth(lines, 42);
-    expect(rendered).toContain("Lanka QR QR-42");
-    expect(rendered).toContain("upi");
-  });
+      assertWidth(lines, 42);
+      expect(rendered).toContain("Lanka QR QR-42");
+      expect(rendered).toContain("upi");
+    }),
+  );
 
   it("snapshots an e-commerce receipt", () => {
     const { receipt, settlement } = buildEcommerce();

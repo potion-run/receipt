@@ -1,7 +1,8 @@
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import assert from "node:assert/strict";
+import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import { describe, expect, it } from "vitest";
 import * as Itf14 from "../../src/barcode/Itf14.ts";
 
 const run = (data: string, options?: Itf14.Itf14Options) =>

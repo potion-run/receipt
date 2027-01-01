@@ -1,10 +1,10 @@
+import { describe, expect, expectTypeOf, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Hash from "effect/Hash";
 import * as Rational from "effect/Rational";
 import * as Schema from "effect/Schema";
-import { describe, expect, expectTypeOf, it } from "vitest";
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary and effect/Rational are the pinned property-testing and exact-rate APIs
 import * as Currency from "../../src/money/Currency.ts";
 import type { InvalidScaleError } from "../../src/money/Error.ts";
@@ -73,23 +73,11 @@ const massArb = Arbitrary.map(positiveRationalArb, (value) => Mass.kg(value));
 
 const durationArb = Arbitrary.map(positiveRationalArb, (value) => Duration.h(value));
 
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-units",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
-
 describe("Rate flip invariants", () => {
-  it("evaluates at(per(a, b), b) to a exactly without drift", () => {
-    runProperty(Arbitrary.all([moneyArb, massArb]), ([money, mass]) => {
+  it.effect.prop(
+    "evaluates at(per(a, b), b) to a exactly without drift",
+    { value: Arbitrary.all([moneyArb, massArb]) },
+    ({ value: [money, mass] }) => {
       const rate = Rate.per(money, mass);
 
       return Effect.map(
@@ -99,20 +87,26 @@ describe("Rate flip invariants", () => {
           applied.amount === money.amount &&
           applied.scale === money.scale,
       );
-    });
-  });
+    },
+    { arbitrary: { runs: 40, seed: "recipt-units" } },
+  );
 
-  it("inverts a rate back to the exact denominator quantity", () => {
-    runProperty(Arbitrary.all([nonzeroMoneyArb, massArb]), ([money, mass]) => {
+  it.prop(
+    "inverts a rate back to the exact denominator quantity",
+    { value: Arbitrary.all([nonzeroMoneyArb, massArb]) },
+    ({ value: [money, mass] }) => {
       const inverted = Rate.invert(Rate.per(money, mass));
       const applied = Rate.at(inverted, money);
 
       return Equal.equals(applied, mass) && Rational.equals(applied.value, mass.value);
-    });
-  });
+    },
+    { arbitrary: { runs: 40, seed: "recipt-units" } },
+  );
 
-  it("composes rates through matching measures and preserves exact round-trips", () => {
-    runProperty(Arbitrary.all([moneyArb, massArb, durationArb]), ([money, mass, duration]) => {
+  it.effect.prop(
+    "composes rates through matching measures and preserves exact round-trips",
+    { value: Arbitrary.all([moneyArb, massArb, durationArb]) },
+    ({ value: [money, mass, duration] }) => {
       const first = Rate.per(money, mass);
       const second = Rate.per(mass, duration);
       const composed = Rate.compose(first, second);
@@ -126,11 +120,14 @@ describe("Rate flip invariants", () => {
           applied.amount === money.amount &&
           applied.scale === money.scale,
       );
-    });
-  });
+    },
+    { arbitrary: { runs: 40, seed: "recipt-units" } },
+  );
 
-  it("round-trips kg -> lb -> kg exactly in Rational", () => {
-    runProperty(rationalArb, (value) => {
+  it.prop(
+    "round-trips kg -> lb -> kg exactly in Rational",
+    { value: rationalArb },
+    ({ value }) => {
       const kilograms = Mass.kg(value);
       const pounds = Mass.toPounds(kilograms);
       const back = Mass.toKilograms(pounds);
@@ -140,43 +137,52 @@ describe("Rate flip invariants", () => {
         Rational.equals(back.value, value) &&
         Rational.equals(Mass.inKilograms(pounds), value)
       );
-    });
-  });
+    },
+    { arbitrary: { runs: 40, seed: "recipt-units" } },
+  );
 });
 
 describe("Rate bridge and algebra", () => {
-  it("bridges Money rates into rounded Money and preserves exact unit conversion", () => {
-    const price = Effect.runSync(Money.make(usd, 600n, 2));
-    const rate = Rate.per(price, Mass.kg(1));
+  it.effect("bridges Money rates into rounded Money and preserves exact unit conversion", () =>
+    Effect.gen(function* () {
+      const price = yield* Money.make(usd, 600n, 2);
+      const rate = Rate.per(price, Mass.kg(1));
 
-    expectTypeOf(Rate.at(rate, Mass.g(500))).toEqualTypeOf<
-      Effect.Effect<Money.Money<"USD">, InvalidScaleError>
-    >();
+      expectTypeOf(Rate.at(rate, Mass.g(500))).toEqualTypeOf<
+        Effect.Effect<Money.Money<"USD">, InvalidScaleError>
+      >();
 
-    const halfKilogram = Effect.runSync(Rate.at(rate, Mass.g(500)));
-    expect(halfKilogram.amount).toBe(300n);
-    expect(halfKilogram.scale).toBe(2);
-    expect(Equal.equals(halfKilogram, Effect.runSync(Money.make(usd, 300n, 2)))).toBe(true);
-  });
+      const halfKilogram = yield* Rate.at(rate, Mass.g(500));
+      expect(halfKilogram.amount).toBe(300n);
+      expect(halfKilogram.scale).toBe(2);
+      const expectedHalfKilogram = yield* Money.make(usd, 300n, 2);
 
-  it("rounds monetary results with an explicit or ambient policy", () => {
-    const price = Effect.runSync(Money.make(usd, 100n, 2));
-    const rate = Rate.per(price, Mass.kg(3));
+      expect(Equal.equals(halfKilogram, expectedHalfKilogram)).toBe(true);
+    }),
+  );
 
-    const halfEven = Effect.runSync(Rate.at(rate, Mass.kg(1)));
-    const ceil = Effect.runSync(Rate.at(rate, Mass.kg(1), "ceil"));
+  it.effect("rounds monetary results with an explicit or ambient policy", () =>
+    Effect.gen(function* () {
+      const price = yield* Money.make(usd, 100n, 2);
+      const rate = Rate.per(price, Mass.kg(3));
 
-    const ambient = Effect.runSync(
-      Effect.provideService(Rate.at(rate, Mass.kg(1)), Rounding.RoundingPolicy, "ceil"),
-    );
+      const halfEven = yield* Rate.at(rate, Mass.kg(1));
+      const ceil = yield* Rate.at(rate, Mass.kg(1), "ceil");
 
-    const exact = Effect.runSync(Rate.at(rate, Mass.kg(3)));
+      const ambient = yield* Effect.provideService(
+        Rate.at(rate, Mass.kg(1)),
+        Rounding.RoundingPolicy,
+        "ceil",
+      );
 
-    expect(halfEven.amount).toBe(33n);
-    expect(ceil.amount).toBe(34n);
-    expect(ambient.amount).toBe(34n);
-    expect(exact.amount).toBe(100n);
-  });
+      const exact = yield* Rate.at(rate, Mass.kg(3));
+
+      expect(halfEven.amount).toBe(33n);
+      expect(ceil.amount).toBe(34n);
+      expect(ambient.amount).toBe(34n);
+      expect(exact.amount).toBe(100n);
+    }),
+  );
 
   it("supports exact scalar rates, equality, hashing, and inspection", () => {
     const fiveHalves = Rate.per(5n, 2n);
@@ -199,35 +205,37 @@ describe("Rate bridge and algebra", () => {
     expect(fiveHalves.toString()).toBe("Rate(5/2 scalar/scalar)");
   });
 
-  it("treats physically equal rates as equal across unit representations", () => {
-    const price = Effect.runSync(Money.make(usd, 500n, 2));
-    const perKilogram = Rate.per(price, Mass.kg(1));
-    const perGram = Rate.per(price, Mass.g(1000));
+  it.effect("treats physically equal rates as equal across unit representations", () =>
+    Effect.gen(function* () {
+      const price = yield* Money.make(usd, 500n, 2);
+      const perKilogram = Rate.per(price, Mass.kg(1));
+      const perGram = Rate.per(price, Mass.g(1000));
 
-    expect(Equal.equals(perKilogram, perGram)).toBe(true);
-    expect(Hash.hash(perKilogram)).toBe(Hash.hash(perGram));
-    expect(
-      Equal.equals(
-        Effect.runSync(Rate.at(perKilogram, Mass.kg(1))),
-        Effect.runSync(Rate.at(perGram, Mass.kg(1))),
-      ),
-    ).toBe(true);
-  });
+      expect(Equal.equals(perKilogram, perGram)).toBe(true);
+      expect(Hash.hash(perKilogram)).toBe(Hash.hash(perGram));
+      const perKilogramAmount = yield* Rate.at(perKilogram, Mass.kg(1));
+      const perGramAmount = yield* Rate.at(perGram, Mass.kg(1));
 
-  it("rejects incompatible measures and zero denominators", () => {
-    const price = Effect.runSync(Money.make(usd, 500n, 2));
-    const rate = Rate.per(price, Mass.kg(1));
-    const wideRate: Rate.Rate<Money.Money<string>, Quantity.Quantity<string>> = rate;
+      expect(Equal.equals(perKilogramAmount, perGramAmount)).toBe(true);
+    }),
+  );
 
-    const mismatched: Rate.Rate<Quantity.Quantity<string>, Quantity.Quantity<string>> = Rate.per(
-      Duration.h(1),
-      Mass.kg(1),
-    );
+  it.effect("rejects incompatible measures and zero denominators", () =>
+    Effect.gen(function* () {
+      const price = yield* Money.make(usd, 500n, 2);
+      const rate = Rate.per(price, Mass.kg(1));
+      const wideRate: Rate.Rate<Money.Money<string>, Quantity.Quantity<string>> = rate;
 
-    expect(() => Rate.per(price, Mass.kg(0))).toThrow(RangeError);
-    expect(Effect.runSync(Rate.at(rate, Mass.lb(1))).amount).toBe(227n);
-    expect(() => Rate.at(wideRate, Duration.s(1))).toThrow(RangeError);
-    expect(() => Rate.compose(wideRate, mismatched)).toThrow(RangeError);
-    expect(() => Rate.invert(Rate.per(0n, 2n))).toThrow(RangeError);
-  });
+      const mismatched: Rate.Rate<Quantity.Quantity<string>, Quantity.Quantity<string>> = Rate.per(
+        Duration.h(1),
+        Mass.kg(1),
+      );
+
+      expect(() => Rate.per(price, Mass.kg(0))).toThrow(RangeError);
+      expect((yield* Rate.at(rate, Mass.lb(1))).amount).toBe(227n);
+      expect(() => Rate.at(wideRate, Duration.s(1))).toThrow(RangeError);
+      expect(() => Rate.compose(wideRate, mismatched)).toThrow(RangeError);
+      expect(() => Rate.invert(Rate.per(0n, 2n))).toThrow(RangeError);
+    }),
+  );
 });

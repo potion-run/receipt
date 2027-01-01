@@ -1,7 +1,8 @@
+import { describe, expect, it } from "@effect/vitest";
+// SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - @effect/vitest is the pinned test harness
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Discount from "../../src/Discount.ts";
 import * as Ledger from "../../src/Ledger.ts";
 import * as Model from "../../src/Model.ts";
@@ -276,116 +277,122 @@ describe("line opt-out flags", () => {
       rounding: [],
     });
 
-  it("skips non-discountable lines in line and pro-rata order discounts", () => {
-    const state = makeState([
-      makeLineWith("line-1", 1000n, {}),
-      makeLineWith("line-2", 500n, { isDiscountable: false }),
-    ]);
+  it.effect("skips non-discountable lines in line and pro-rata order discounts", () =>
+    Effect.gen(function* () {
+      const state = makeState([
+        makeLineWith("line-1", 1000n, {}),
+        makeLineWith("line-2", 500n, { isDiscountable: false }),
+      ]);
 
-    const linePercent = Effect.runSync(Discount.linePercent(10, "line-2")(state));
-    expect(linePercent.adjustments.length).toBe(0);
+      const linePercent = yield* Discount.linePercent(10, "line-2")(state);
+      expect(linePercent.adjustments.length).toBe(0);
 
-    const lineFixed = Effect.runSync(
-      Discount.lineFixed(makeMoney(100n), "line-2", "Line coupon")(state),
-    );
+      const lineFixed = yield* Discount.lineFixed(makeMoney(100n), "line-2", "Line coupon")(state);
 
-    expect(lineFixed.adjustments.length).toBe(0);
+      expect(lineFixed.adjustments.length).toBe(0);
 
-    const fixedPrice = Effect.runSync(
-      Discount.fixedPrice(makeMoney(100n), "line-2", "Fixed price")(state),
-    );
+      const fixedPrice = yield* Discount.fixedPrice(
+        makeMoney(100n),
+        "line-2",
+        "Fixed price",
+      )(state);
 
-    expect(fixedPrice.adjustments.length).toBe(0);
+      expect(fixedPrice.adjustments.length).toBe(0);
 
-    const orderPercent = Effect.runSync(Discount.orderPercent(10)(state));
-    expect(orderPercent.adjustments.length).toBe(1);
-    expect(orderPercent.adjustments[0]?.amount.amount).toBe(100n);
+      const orderPercent = yield* Discount.orderPercent(10)(state);
+      expect(orderPercent.adjustments.length).toBe(1);
+      expect(orderPercent.adjustments[0]?.amount.amount).toBe(100n);
 
-    const proRata = Effect.runSync(
-      Discount.proRata(Discount.fixed(makeMoney(300n), "Coupon", "coupon"))(state),
-    );
+      const proRata = yield* Discount.proRata(Discount.fixed(makeMoney(300n), "Coupon", "coupon"))(
+        state,
+      );
 
-    expect(proRata.adjustments.length).toBe(1);
-    expect(proRata.adjustments[0]?.lineId).toBe("line-1");
-    expect(proRata.adjustments[0]?.amount.amount).toBe(300n);
-  });
+      expect(proRata.adjustments.length).toBe(1);
+      expect(proRata.adjustments[0]?.lineId).toBe("line-1");
+      expect(proRata.adjustments[0]?.amount.amount).toBe(300n);
+    }),
+  );
 
-  it("skips non-discountable lines in order allocation and volume tiers", () => {
-    const state = makeState([
-      makeLineWith("line-1", 1000n, {}),
-      makeLineWith("line-2", 500n, { isDiscountable: false }),
-    ]);
+  it.effect("skips non-discountable lines in order allocation and volume tiers", () =>
+    Effect.gen(function* () {
+      const state = makeState([
+        makeLineWith("line-1", 1000n, {}),
+        makeLineWith("line-2", 500n, { isDiscountable: false }),
+      ]);
 
-    const allocated = Effect.runSync(
-      Rule.allocate(Discount.fixed(makeMoney(100n), "Coupon", "coupon"))(state),
-    );
+      const allocated = yield* Rule.allocate(Discount.fixed(makeMoney(100n), "Coupon", "coupon"))(
+        state,
+      );
 
-    expect(allocated.adjustments.length).toBe(1);
-    expect(allocated.adjustments[0]?.lineId).toBe("line-1");
-    expect(allocated.adjustments[0]?.amount.amount).toBe(100n);
+      expect(allocated.adjustments.length).toBe(1);
+      expect(allocated.adjustments[0]?.lineId).toBe("line-1");
+      expect(allocated.adjustments[0]?.amount.amount).toBe(100n);
 
-    const tiered = Effect.runSync(
-      Discount.tieredVolume([{ minimumQuantity: 1, percent: 10 }])(state),
-    );
+      const tiered = yield* Discount.tieredVolume([{ minimumQuantity: 1, percent: 10 }])(state);
 
-    expect(tiered.adjustments.length).toBe(1);
-    expect(tiered.adjustments[0]?.lineId).toBe("line-1");
-    expect(tiered.adjustments[0]?.amount.amount).toBe(100n);
-  });
+      expect(tiered.adjustments.length).toBe(1);
+      expect(tiered.adjustments[0]?.lineId).toBe("line-1");
+      expect(tiered.adjustments[0]?.amount.amount).toBe(100n);
+    }),
+  );
 
-  it("skips tax-exempt lines when computing tax", () => {
-    const state = makeState([
-      makeLineWith("line-1", 10000n, { taxCategory: "standard" }),
-      makeLineWith("line-2", 5000n, { taxCategory: "standard", isTaxExempt: true }),
-    ]);
+  it.effect("skips tax-exempt lines when computing tax", () =>
+    Effect.gen(function* () {
+      const state = makeState([
+        makeLineWith("line-1", 10000n, { taxCategory: "standard" }),
+        makeLineWith("line-2", 5000n, { taxCategory: "standard", isTaxExempt: true }),
+      ]);
 
-    const table = Tax.table(
-      [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)])],
-      "standard",
-    );
+      const table = Tax.table(
+        [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)])],
+        "standard",
+      );
 
-    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(table), state));
+      const result = yield* Pipeline.evaluate(Tax.rule(table), state);
 
-    expect(result.taxLines.length).toBe(1);
-    expect(result.taxLines[0]?.id).toBe("line-1:sales-tax");
-    expect(result.taxLines[0]?.base.amount).toBe(10000n);
-    expect(result.taxLines[0]?.amount.amount).toBe(1000n);
-    expect(Effect.runSync(Ledger.tax(result)).amount).toBe(1000n);
-  });
+      expect(result.taxLines.length).toBe(1);
+      expect(result.taxLines[0]?.id).toBe("line-1:sales-tax");
+      expect(result.taxLines[0]?.base.amount).toBe(10000n);
+      expect(result.taxLines[0]?.amount.amount).toBe(1000n);
+      expect((yield* Ledger.tax(result)).amount).toBe(1000n);
+    }),
+  );
 
-  it("keeps non-discountable lines out of order discount tax allocation", () => {
-    const state = Model.PricingState.make({
-      currency: USD,
-      lines: [
-        makeLineWith("line-1", 1000n, { taxCategory: "standard" }),
-        makeLineWith("line-2", 1000n, {
-          taxCategory: "standard",
-          isDiscountable: false,
-        }),
-      ],
-      adjustments: [
-        Model.Adjustment.make({
-          id: "adj-1",
-          label: "Order coupon",
-          amount: makeMoney(200n),
-        }),
-      ],
-      taxLines: [],
-      fees: [],
-      tips: [],
-      rounding: [],
-    });
+  it.effect("keeps non-discountable lines out of order discount tax allocation", () =>
+    Effect.gen(function* () {
+      const state = Model.PricingState.make({
+        currency: USD,
+        lines: [
+          makeLineWith("line-1", 1000n, { taxCategory: "standard" }),
+          makeLineWith("line-2", 1000n, {
+            taxCategory: "standard",
+            isDiscountable: false,
+          }),
+        ],
+        adjustments: [
+          Model.Adjustment.make({
+            id: "adj-1",
+            label: "Order coupon",
+            amount: makeMoney(200n),
+          }),
+        ],
+        taxLines: [],
+        fees: [],
+        tips: [],
+        rounding: [],
+      });
 
-    const table = Tax.table(
-      [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)])],
-      "standard",
-    );
+      const table = Tax.table(
+        [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)])],
+        "standard",
+      );
 
-    const result = Effect.runSync(Pipeline.evaluate(Tax.rule(table), state));
+      const result = yield* Pipeline.evaluate(Tax.rule(table), state);
 
-    expect(result.taxLines.length).toBe(2);
-    expect(result.taxLines[0]?.base.amount).toBe(800n);
-    expect(result.taxLines[1]?.base.amount).toBe(1000n);
-    expect(Effect.runSync(Ledger.tax(result)).amount).toBe(180n);
-  });
+      expect(result.taxLines.length).toBe(2);
+      expect(result.taxLines[0]?.base.amount).toBe(800n);
+      expect(result.taxLines[1]?.base.amount).toBe(1000n);
+      expect((yield* Ledger.tax(result)).amount).toBe(180n);
+    }),
+  );
 });

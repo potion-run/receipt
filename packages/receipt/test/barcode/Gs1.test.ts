@@ -1,12 +1,12 @@
 // SAFETY: @effect-diagnostics unstableApiUsage:off apiStabilityLeak:off - effect/Arbitrary is the pinned property-testing API
 import assert from "node:assert/strict";
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { describe, expect, it } from "vitest";
 import * as CheckDigit from "../../src/barcode/CheckDigit.ts";
 import * as Gs1 from "../../src/barcode/Gs1.ts";
 
@@ -27,20 +27,6 @@ const elementKey = (entry: Gs1.Gs1Element): string =>
 
 const messageKey = (value: Gs1.Gs1Message): string =>
   Arr.join(Arr.map(value.elements, elementKey), "|");
-
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 30,
-      seed: "recipt-gs1",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
-};
 
 const pad2 = (value: number): string => Str.padStart(String(value), 2, "0");
 
@@ -308,35 +294,41 @@ describe("GS1 Code128 encoding", () => {
 });
 
 describe("GS1 property invariants", () => {
-  it("round-trips element strings", () => {
-    runProperty(gs1MessageArbitrary, (value) =>
+  it.effect.prop(
+    "round-trips element strings",
+    { value: gs1MessageArbitrary },
+    ({ value }) =>
       Effect.gen(function* () {
         const formatted = yield* Gs1.formatElementString(value);
         const parsed = yield* Gs1.parseElementString(formatted);
 
         return messageKey(parsed) === messageKey(value);
       }),
-    );
-  });
+    { arbitrary: { runs: 30, seed: "recipt-gs1" } },
+  );
 
-  it("round-trips HRI", () => {
-    runProperty(gs1MessageArbitrary, (value) =>
+  it.effect.prop(
+    "round-trips HRI",
+    { value: gs1MessageArbitrary },
+    ({ value }) =>
       Effect.gen(function* () {
         const parsed = yield* Gs1.parseHri(Gs1.formatHri(value));
 
         return messageKey(parsed) === messageKey(value);
       }),
-    );
-  });
+    { arbitrary: { runs: 30, seed: "recipt-gs1" } },
+  );
 
-  it("round-trips Digital Link URIs", () => {
-    runProperty(gs1MessageArbitrary, (value) =>
+  it.effect.prop(
+    "round-trips Digital Link URIs",
+    { value: gs1MessageArbitrary },
+    ({ value }) =>
       Effect.gen(function* () {
         const uri = yield* Gs1.formatDigitalLink("https://example.com", value);
         const parsed = yield* Gs1.parseDigitalLink(uri);
 
         return messageKey(parsed) === messageKey(value);
       }),
-    );
-  });
+    { arbitrary: { runs: 30, seed: "recipt-gs1" } },
+  );
 });

@@ -1,10 +1,10 @@
+import { describe, expect, it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vitest";
 import * as Discount from "../../src/Discount.ts";
 import * as Exchange from "../../src/Exchange.ts";
 import * as Model from "../../src/Model.ts";
@@ -44,20 +44,6 @@ const roundTrip = <A, E>(schema: Schema.Codec<A, E, never, never>, value: A): A 
   const decoded = Effect.runSync(Schema.decodeEffect(schema)(encoded));
 
   return decoded;
-};
-
-const runProperty = <A, E>(
-  arbitrary: Arbitrary.Arbitrary<A>,
-  property: (value: A) => boolean | Effect.Effect<boolean, E>,
-): void => {
-  const result = Effect.runSync(
-    Arbitrary.checkEffect(arbitrary, property, {
-      runs: 40,
-      seed: "recipt-exchange",
-    }),
-  );
-
-  expect(result._tag).toBe("Passed");
 };
 
 interface ExchangeCase {
@@ -136,8 +122,10 @@ const feeFor = (raw: ExchangeCase): Option.Option<Exchange.RestockingFee> => {
 };
 
 describe("exchange property invariants", () => {
-  it("keeps net settlement sides mutually exclusive and balanced with restocking fees", () => {
-    runProperty(exchangeCaseArb, (raw) =>
+  it.effect.prop(
+    "keeps net settlement sides mutually exclusive and balanced with restocking fees",
+    { raw: exchangeCaseArb },
+    ({ raw }) =>
       Effect.gen(function* () {
         const result = yield* Exchange.evaluateExchange({
           returnedCredit: money(raw.returnedCredit),
@@ -161,8 +149,8 @@ describe("exchange property invariants", () => {
 
         return mutuallyExclusive && Money.equal(left, right) && storeCreditValid;
       }),
-    );
-  });
+    { arbitrary: { runs: 40, seed: "recipt-exchange" } },
+  );
 });
 
 describe("restocking fee schemas and behavior", () => {
@@ -180,98 +168,106 @@ describe("restocking fee schemas and behavior", () => {
     );
   });
 
-  it("applies tax to taxable restocking fees and preserves it through the result schema", () => {
-    const taxFree = Effect.runSync(
-      Exchange.evaluateExchange(money(1000n), money(1000n), Exchange.percent(10, false), {
-        taxPercent: 10,
+  it.effect(
+    "applies tax to taxable restocking fees and preserves it through the result schema",
+    () =>
+      Effect.gen(function* () {
+        const taxFree = yield* Exchange.evaluateExchange(
+          money(1000n),
+          money(1000n),
+          Exchange.percent(10, false),
+          {
+            taxPercent: 10,
+          },
+        );
+
+        const taxable = yield* Exchange.evaluateExchange(
+          money(1000n),
+          money(1000n),
+          Exchange.percent(10, true),
+          {
+            taxPercent: 10,
+          },
+        );
+
+        expect(taxFree.restockingFee.amount).toBe(100n);
+        expect(taxable.restockingFee.amount).toBe(110n);
+        expect(taxable.netBalanceDue.amount).toBe(110n);
+        expect(Equal.equals(roundTrip(Exchange.ExchangeResult, taxable), taxable)).toBe(true);
       }),
-    );
+  );
 
-    const taxable = Effect.runSync(
-      Exchange.evaluateExchange(money(1000n), money(1000n), Exchange.percent(10, true), {
-        taxPercent: 10,
-      }),
-    );
-
-    expect(taxFree.restockingFee.amount).toBe(100n);
-    expect(taxable.restockingFee.amount).toBe(110n);
-    expect(taxable.netBalanceDue.amount).toBe(110n);
-    expect(Equal.equals(roundTrip(Exchange.ExchangeResult, taxable), taxable)).toBe(true);
-  });
-
-  it("issues store credit only for net refunds when requested", () => {
-    const result = Effect.runSync(
-      Exchange.evaluateExchange({
+  it.effect("issues store credit only for net refunds when requested", () =>
+    Effect.gen(function* () {
+      const result = yield* Exchange.evaluateExchange({
         returnedCredit: money(2000n),
         replacementTotal: money(1500n),
         issueStoreCredit: true,
-      }),
-    );
+      });
 
-    expect(result.netBalanceDue.amount).toBe(0n);
-    expect(result.netRefundDue.amount).toBe(500n);
-    expect(result.storeCreditIssued.amount).toBe(500n);
-  });
+      expect(result.netBalanceDue.amount).toBe(0n);
+      expect(result.netRefundDue.amount).toBe(500n);
+      expect(result.storeCreditIssued.amount).toBe(500n);
+    }),
+  );
 
-  it("preserves original promo and tax basis for receipt line returns", () => {
-    const taxTable = Tax.table(
-      [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)])],
-      "standard",
-    );
+  it.effect("preserves original promo and tax basis for receipt line returns", () =>
+    Effect.gen(function* () {
+      const taxTable = Tax.table(
+        [Tax.category("standard", [Tax.exclusiveRate("sales-tax", "Sales tax", 0.1)])],
+        "standard",
+      );
 
-    const returned = Effect.runSync(
-      Pipeline.evaluate(
+      const returned = yield* Pipeline.evaluate(
         Rule.sequence([
           Discount.proRata(Discount.fixed(money(300n), "Coupon", "coupon")),
           Tax.rule(taxTable),
         ]),
         makeState([makeLine("line-1", 1000n), makeLine("line-2", 2000n)]),
-      ),
-    );
+      );
 
-    const refund = Effect.runSync(Refund.lines(returned, ["line-1"]));
+      const refund = yield* Refund.lines(returned, ["line-1"]);
 
-    const refunded = Effect.runSync(
-      Exchange.evaluateExchange({
+      const refunded = yield* Exchange.evaluateExchange({
         returned,
         returnedLineIds: ["line-1"],
         replacement: makeState([makeLine("line-3", 1500n)]),
         restockingFee: Exchange.fixed(money(100n)),
         issueStoreCredit: true,
-      }),
-    );
+      });
 
-    const replacedCheaper = Effect.runSync(
-      Exchange.evaluateExchange({
+      const replacedCheaper = yield* Exchange.evaluateExchange({
         returned,
         returnedLineIds: ["line-1"],
         replacement: makeState([makeLine("line-3", 500n)]),
         restockingFee: Exchange.fixed(money(100n)),
         issueStoreCredit: true,
-      }),
-    );
+      });
 
-    expect(refunded.returnedCredit.amount).toBe(990n);
-    expect(Money.equal(refunded.returnedCredit, refund.amount)).toBe(true);
-    expect(refunded.restockingFee.amount).toBe(100n);
-    expect(refunded.netBalanceDue.amount).toBe(610n);
-    expect(refunded.netRefundDue.amount).toBe(0n);
-    expect(refunded.storeCreditIssued.amount).toBe(0n);
-    expect(replacedCheaper.netBalanceDue.amount).toBe(0n);
-    expect(replacedCheaper.netRefundDue.amount).toBe(390n);
-    expect(replacedCheaper.storeCreditIssued.amount).toBe(390n);
-  });
+      expect(refunded.returnedCredit.amount).toBe(990n);
+      expect(Money.equal(refunded.returnedCredit, refund.amount)).toBe(true);
+      expect(refunded.restockingFee.amount).toBe(100n);
+      expect(refunded.netBalanceDue.amount).toBe(610n);
+      expect(refunded.netRefundDue.amount).toBe(0n);
+      expect(refunded.storeCreditIssued.amount).toBe(0n);
+      expect(replacedCheaper.netBalanceDue.amount).toBe(0n);
+      expect(replacedCheaper.netRefundDue.amount).toBe(390n);
+      expect(replacedCheaper.storeCreditIssued.amount).toBe(390n);
+    }),
+  );
 
-  it("rejects negative credit and replacement totals", () => {
-    const negativeCredit = Effect.runSync(
-      Exchange.evaluateExchange(money(-1n), money(500n)).pipe(Effect.flip),
-    );
+  it.effect("rejects negative credit and replacement totals", () =>
+    Effect.gen(function* () {
+      const negativeCredit = yield* Exchange.evaluateExchange(money(-1n), money(500n)).pipe(
+        Effect.flip,
+      );
 
-    const negativeReplacement = Effect.runSync(
-      Exchange.evaluateExchange(money(500n), money(-1n)).pipe(Effect.flip),
-    );
+      const negativeReplacement = yield* Exchange.evaluateExchange(money(500n), money(-1n)).pipe(
+        Effect.flip,
+      );
 
-    expect(Predicate.isTagged(negativeCredit, "InvalidPricingStateError")).toBe(true);
-    expect(Predicate.isTagged(negativeReplacement, "InvalidPricingStateError")).toBe(true);
-  });
+      expect(Predicate.isTagged(negativeCredit, "InvalidPricingStateError")).toBe(true);
+      expect(Predicate.isTagged(negativeReplacement, "InvalidPricingStateError")).toBe(true);
+    }),
+  );
 });
