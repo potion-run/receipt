@@ -16,7 +16,11 @@ export type CutMode = "full" | "partial";
 
 export type BarcodeSymbology = "code128" | "ean13" | "ean8" | "upca" | "upce" | "code39" | "itf14";
 
-export type BarcodeMode = "native" | "raster";
+export type BarcodeMode = "native" | "raster" | "auto";
+
+export type BarcodeTextPosition = "off" | "above" | "below" | "both";
+
+export type BarcodeHriFont = "A" | "B";
 
 export type TextSize = 1 | 2;
 
@@ -37,13 +41,19 @@ export interface ColumnSpec {
 export interface BarcodeOptions {
   readonly symbology: BarcodeSymbology;
   readonly height?: number;
+  readonly width?: number;
   readonly showText?: boolean;
+  readonly textPosition?: BarcodeTextPosition;
+  readonly hriFont?: BarcodeHriFont;
   readonly mode?: BarcodeMode;
 }
+
+export type QrCodeModel = 1 | 2 | "micro";
 
 export interface QrCodeOptions {
   readonly size?: number;
   readonly errorCorrection?: "L" | "M" | "Q" | "H";
+  readonly model?: QrCodeModel;
   readonly mode?: BarcodeMode;
 }
 
@@ -51,6 +61,19 @@ export interface RasterImageData {
   readonly width: number;
   readonly height: number;
   readonly pixels: ReadonlyArray<number>;
+}
+
+export type ImageMode = "raster" | "column" | "graphics";
+
+export interface RasterImageOptions {
+  readonly mode?: ImageMode;
+  readonly fragmentHeight?: number;
+  readonly highDensityHorizontal?: boolean;
+  readonly highDensityVertical?: boolean;
+}
+
+export interface CutOptions {
+  readonly feed?: boolean | number;
 }
 
 type Tagged<Tag extends string> = Readonly<Record<"_tag", Tag>>;
@@ -67,8 +90,11 @@ export type Doc =
   | (Tagged<"Concat"> & { readonly docs: ReadonlyArray<Doc> })
   | (Tagged<"Barcode"> & { readonly data: string; readonly options: BarcodeOptions })
   | (Tagged<"QrCode"> & { readonly data: string; readonly options: QrCodeOptions })
-  | (Tagged<"RasterImage"> & { readonly image: RasterImageData })
-  | (Tagged<"Cut"> & { readonly mode: CutMode })
+  | (Tagged<"RasterImage"> & {
+      readonly image: RasterImageData;
+      readonly options?: RasterImageOptions;
+    })
+  | (Tagged<"Cut"> & { readonly mode: CutMode; readonly feed?: boolean | number })
   | (Tagged<"CashDrawerPulse"> & { readonly pin: 0 | 1 })
   | (Tagged<"Beep"> & { readonly count: number });
 
@@ -86,11 +112,21 @@ const BarcodeSymbologySchema = Schema.Literals([
   "itf14",
 ]);
 
-const BarcodeModeSchema = Schema.Literals(["native", "raster"]);
+const BarcodeModeSchema = Schema.Literals(["native", "raster", "auto"]);
+
+const BarcodeTextPositionSchema = Schema.Literals(["off", "above", "below", "both"]);
+
+const BarcodeHriFontSchema = Schema.Literals(["A", "B"]);
 
 const TextSizeSchema = Schema.Literals([1, 2]);
 
 const QrErrorCorrectionSchema = Schema.Literals(["L", "M", "Q", "H"]);
+
+const QrCodeModelSchema = Schema.Literals([1, 2, "micro"]);
+
+const ImageModeSchema = Schema.Literals(["raster", "column", "graphics"]);
+
+const CutFeedSchema = Schema.Union([Schema.Boolean, Schema.Finite]);
 
 const DrawerPinSchema = Schema.Literals([0, 1]);
 
@@ -111,13 +147,17 @@ const ColumnSpecSchema = Schema.Struct({
 const BarcodeOptionsSchema = Schema.Struct({
   symbology: BarcodeSymbologySchema,
   height: Schema.optionalKey(Schema.Finite),
+  width: Schema.optionalKey(Schema.Finite),
   showText: Schema.optionalKey(Schema.Boolean),
+  textPosition: Schema.optionalKey(BarcodeTextPositionSchema),
+  hriFont: Schema.optionalKey(BarcodeHriFontSchema),
   mode: Schema.optionalKey(BarcodeModeSchema),
 });
 
 const QrCodeOptionsSchema = Schema.Struct({
   size: Schema.optionalKey(Schema.Finite),
   errorCorrection: Schema.optionalKey(QrErrorCorrectionSchema),
+  model: Schema.optionalKey(QrCodeModelSchema),
   mode: Schema.optionalKey(BarcodeModeSchema),
 });
 
@@ -125,6 +165,13 @@ const RasterImageDataSchema = Schema.Struct({
   width: Schema.Finite,
   height: Schema.Finite,
   pixels: Schema.Array(Schema.Finite),
+});
+
+const RasterImageOptionsSchema = Schema.Struct({
+  mode: Schema.optionalKey(ImageModeSchema),
+  fragmentHeight: Schema.optionalKey(Schema.Finite),
+  highDensityHorizontal: Schema.optionalKey(Schema.Boolean),
+  highDensityVertical: Schema.optionalKey(Schema.Boolean),
 });
 
 const EmptyDocSchema = Schema.TaggedStruct("Empty", {});
@@ -167,9 +214,13 @@ const QrCodeDocSchema = Schema.TaggedStruct("QrCode", {
 
 const RasterImageDocSchema = Schema.TaggedStruct("RasterImage", {
   image: RasterImageDataSchema,
+  options: Schema.optionalKey(RasterImageOptionsSchema),
 });
 
-const CutDocSchema = Schema.TaggedStruct("Cut", { mode: CutModeSchema });
+const CutDocSchema = Schema.TaggedStruct("Cut", {
+  mode: CutModeSchema,
+  feed: Schema.optionalKey(CutFeedSchema),
+});
 
 const CashDrawerPulseDocSchema = Schema.TaggedStruct("CashDrawerPulse", { pin: DrawerPinSchema });
 
@@ -246,9 +297,15 @@ export const barcode = (data: string, options: BarcodeOptions): Doc =>
 export const qrCode = (data: string, options: QrCodeOptions = {}): Doc =>
   QrCodeDocSchema.make({ data, options });
 
-export const rasterImage = (image: RasterImageData): Doc => RasterImageDocSchema.make({ image });
+export const rasterImage = (image: RasterImageData, options?: RasterImageOptions): Doc =>
+  options === undefined
+    ? RasterImageDocSchema.make({ image })
+    : RasterImageDocSchema.make({ image, options });
 
-export const cut = (mode: CutMode = "full"): Doc => CutDocSchema.make({ mode });
+export const cut = (mode: CutMode = "full", options?: CutOptions): Doc =>
+  options?.feed === undefined
+    ? CutDocSchema.make({ mode })
+    : CutDocSchema.make({ mode, feed: options.feed });
 
 export const openDrawer = (pin: 0 | 1 = 0): Doc => CashDrawerPulseDocSchema.make({ pin });
 

@@ -1,10 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as Str from "effect/String";
 import type * as Doc from "./Doc.ts";
 import * as Support from "./EncoderSupport.ts";
 import type { EncodeOptions } from "./EncoderSupport.ts";
 import type { PrinterEncodeError } from "./Error.ts";
+import * as Profile from "./Profile.ts";
 
 export type { EncodeOptions };
 
@@ -38,18 +40,63 @@ const barcodeId = (symbology: Doc.BarcodeSymbology): Option.Option<number> => {
   }
 };
 
+const supportsNativeBarcode = (
+  profile: Option.Option<Profile.Profile>,
+  symbology: Doc.BarcodeSymbology,
+): boolean => {
+  if (Option.isNone(profile)) {
+    return true;
+  }
+
+  const active = profile.value;
+
+  return symbology === "code128"
+    ? Profile.supports(active, "barcodeB")
+    : Profile.supports(active, "barcodeA");
+};
+
+const resolveBarcodeMode = (
+  options: Doc.BarcodeOptions,
+  profile: Option.Option<Profile.Profile>,
+  id: Option.Option<number>,
+): "native" | "raster" => {
+  if (options.mode === "raster") {
+    return "raster";
+  }
+
+  if (options.mode === "native") {
+    return "native";
+  }
+
+  const nativeAvailable = Option.isSome(id) && supportsNativeBarcode(profile, options.symbology);
+
+  if (options.mode === "auto") {
+    return nativeAvailable ? "native" : "raster";
+  }
+
+  if (Option.isNone(profile)) {
+    return "native";
+  }
+
+  return nativeAvailable ? "native" : "raster";
+};
+
 const barcodeBytes = (
   data: string,
   options: Doc.BarcodeOptions,
+  profile: Option.Option<Profile.Profile>,
 ): Support.Result<ReadonlyArray<number>> => {
-  if (options.mode === "raster") {
+  const id = barcodeId(options.symbology);
+  const mode = resolveBarcodeMode(options, profile, id);
+
+  if (mode === "raster") {
     const image = Support.barcodeRasterImage("starprnt", data, options);
 
     if (!image.ok) {
       return image;
     }
 
-    return rasterBytes(image.value);
+    return rasterBytes(image.value, profile);
   }
 
   const validated = Support.validateBarcodeData("starprnt", data, options.symbology);
@@ -58,23 +105,43 @@ const barcodeBytes = (
     return validated;
   }
 
+  if (Option.isSome(profile) && !supportsNativeBarcode(profile, options.symbology)) {
+    return Support.fail(
+      "starprnt",
+      `Printer profile "${profile.value.name}" does not support native ${options.symbology} barcodes`,
+    );
+  }
+
   const height = Support.resolveBarcodeHeight("starprnt", options);
 
   if (!height.ok) {
     return height;
   }
 
-  const id = barcodeId(options.symbology);
+  const width = options.width ?? 2;
+
+  if (!Number.isInteger(width) || width < 1 || width > 3) {
+    return Support.fail("starprnt", "Barcode width must be an integer between 1 and 3");
+  }
+
+  const position = Support.resolveBarcodeTextPosition("starprnt", options);
+
+  if (!position.ok) {
+    return position;
+  }
 
   if (Option.isNone(id)) {
     return Support.fail("starprnt", "Unsupported barcode symbology");
   }
 
   const idValue = id.value;
-  const showText = options.showText ?? false;
-  const bytes: Array<number> = [0x1b, 0x62, idValue, showText ? 0x02 : 0x01, 0x02, height.value];
+  const showText = position.value !== "off";
+  const bytes: Array<number> = [0x1b, 0x62, idValue, showText ? 0x02 : 0x01, width, height.value];
 
-  for (const byte of Support.asciiBytes(data)) {
+  const payload =
+    options.symbology === "code128" && Str.startsWith(data, "{") ? Str.slice(data, 2) : data;
+
+  for (const byte of Support.asciiBytes(payload)) {
     bytes.push(byte);
   }
 
@@ -99,6 +166,7 @@ const errorCorrectionByte = (value: "L" | "M" | "Q" | "H"): number => {
 const qrBytes = (
   data: string,
   options: Doc.QrCodeOptions,
+  profile: Option.Option<Profile.Profile>,
 ): Support.Result<ReadonlyArray<number>> => {
   if (options.mode === "raster") {
     const image = Support.qrCodeRasterImage("starprnt", data, options);
@@ -107,7 +175,24 @@ const qrBytes = (
       return image;
     }
 
-    return rasterBytes(image.value);
+    return rasterBytes(image.value, profile);
+  }
+
+  if (Option.isSome(profile) && !Profile.supports(profile.value, "qrCode")) {
+    if (options.mode === "native") {
+      return Support.fail(
+        "starprnt",
+        `Printer profile "${profile.value.name}" does not support native QR codes`,
+      );
+    }
+
+    const image = Support.qrCodeRasterImage("starprnt", data, options);
+
+    if (!image.ok) {
+      return image;
+    }
+
+    return rasterBytes(image.value, profile);
   }
 
   const request = Support.resolveQrRequest("starprnt", data, options);
@@ -116,6 +201,11 @@ const qrBytes = (
     return request;
   }
 
+  if (request.value.model === "micro") {
+    return Support.fail("starprnt", "StarPRNT does not support micro QR codes");
+  }
+
+  const modelByte = request.value.model === 1 ? 0x01 : 0x02;
   const length = request.value.bytes.length;
 
   const bytes: Array<number> = [
@@ -124,7 +214,7 @@ const qrBytes = (
     0x79,
     0x53,
     0x30,
-    0x02,
+    modelByte,
     0x1b,
     0x1d,
     0x79,
@@ -170,7 +260,10 @@ const columnByte = (image: Support.ValidatedImage, x: number, yStart: number): n
   return value;
 };
 
-const rasterBytes = (image: Doc.RasterImageData): Support.Result<ReadonlyArray<number>> => {
+const rasterBytes = (
+  image: Doc.RasterImageData,
+  profile: Option.Option<Profile.Profile>,
+): Support.Result<ReadonlyArray<number>> => {
   const validated = Support.validateRasterImage("starprnt", image);
 
   if (!validated.ok) {
@@ -178,6 +271,17 @@ const rasterBytes = (image: Doc.RasterImageData): Support.Result<ReadonlyArray<n
   }
 
   const parsed = validated.value;
+
+  if (Option.isSome(profile)) {
+    const maxWidth = Profile.imageWidthPixels(profile.value);
+
+    if (Option.isSome(maxWidth) && parsed.width > maxWidth.value) {
+      return Support.fail(
+        "starprnt",
+        `Raster image width ${parsed.width} exceeds profile max ${maxWidth.value}`,
+      );
+    }
+  }
 
   if (parsed.width > 65535) {
     return Support.fail("starprnt", "Raster image is too wide");
@@ -204,9 +308,84 @@ const rasterBytes = (image: Doc.RasterImageData): Support.Result<ReadonlyArray<n
   return Support.ok(bytes);
 };
 
-const starprnt: Support.ProtocolEncoder = {
+const resolveCutMode = (
+  mode: Doc.CutMode,
+  profile: Option.Option<Profile.Profile>,
+): Support.Result<Doc.CutMode> => {
+  if (Option.isNone(profile)) {
+    return Support.ok(mode);
+  }
+
+  const active = profile.value;
+  const full = Profile.supports(active, "paperFullCut");
+  const partial = Profile.supports(active, "paperPartCut");
+
+  if (mode === "partial" && partial) {
+    return Support.ok("partial");
+  }
+
+  if (mode === "full" && full) {
+    return Support.ok("full");
+  }
+
+  if (full) {
+    return Support.ok("full");
+  }
+
+  if (partial) {
+    return Support.ok("partial");
+  }
+
+  return Support.fail(
+    "starprnt",
+    `Printer profile "${active.name}" does not support paper cutting`,
+  );
+};
+
+const cutBytes = (
+  mode: Doc.CutMode,
+  profile: Option.Option<Profile.Profile>,
+  feed?: boolean | number,
+): Support.Result<ReadonlyArray<number>> => {
+  const resolvedMode = resolveCutMode(mode, profile);
+
+  if (!resolvedMode.ok) {
+    return resolvedMode;
+  }
+
+  const cut = [0x1b, 0x64, resolvedMode.value === "partial" ? 0x01 : 0x00];
+
+  if (feed === false || feed === 0 || feed === undefined) {
+    return Support.ok(cut);
+  }
+
+  const lines = feed === true ? 6 : feed;
+
+  if (!Number.isInteger(lines) || lines < 0 || lines > 255) {
+    return Support.fail("starprnt", "Cut feed lines must be an integer between 0 and 255");
+  }
+
+  const bytes: Array<number> = [];
+
+  for (let index = 0; index < lines; index += 1) {
+    for (const byte of newline) {
+      bytes.push(byte);
+    }
+  }
+
+  for (const byte of cut) {
+    bytes.push(byte);
+  }
+
+  return Support.ok(bytes);
+};
+
+const makeEncoder = (profile: Option.Option<Profile.Profile>): Support.ProtocolEncoder => ({
   protocol: "starprnt",
-  defaultWidth: 48,
+  defaultWidth: Option.match(profile, {
+    onNone: () => 48,
+    onSome: (active) => Profile.columnsFor(active),
+  }),
   newline,
   init,
   alignment: alignmentBytes,
@@ -226,10 +405,10 @@ const starprnt: Support.ProtocolEncoder = {
         return [];
     }
   },
-  barcode: barcodeBytes,
-  qrCode: qrBytes,
-  rasterImage: rasterBytes,
-  cut: (mode) => [0x1b, 0x64, mode === "partial" ? 0x01 : 0x00],
+  barcode: (data, options) => barcodeBytes(data, options, profile),
+  qrCode: (data, options) => qrBytes(data, options, profile),
+  rasterImage: (image) => rasterBytes(image, profile),
+  cut: (mode, feed) => cutBytes(mode, profile, feed),
   cashDrawerPulse: (pin) => [0x1b, 0x07, 20, 20, pin === 0 ? 0x07 : 0x1a],
   beep: (count) => {
     const resolved = Support.resolveBeepCount("starprnt", count);
@@ -246,14 +425,20 @@ const starprnt: Support.ProtocolEncoder = {
 
     return Support.ok(bytes);
   },
-};
+});
 
 export const encode = (
   doc: Doc.Doc,
   options?: EncodeOptions,
 ): Effect.Effect<Uint8Array, PrinterEncodeError> =>
   Effect.suspend(() => {
-    const encoded = Support.encodeDocument(starprnt, doc, options);
+    const profileResult = Support.resolveEncoderProfile("starprnt", options?.profile);
+
+    if (!profileResult.ok) {
+      return Effect.fail(profileResult.error);
+    }
+
+    const encoded = Support.encodeDocument(makeEncoder(profileResult.value), doc, options);
 
     if (!encoded.ok) {
       return Effect.fail(encoded.error);

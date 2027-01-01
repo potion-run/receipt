@@ -304,6 +304,12 @@ describe("EscPos encoder", () => {
     expect(containsSequence(bytes, [0x1d, 0x42, 0x01])).toBe(true);
     expect(containsSequence(bytes, [0x1d, 0x21, 0x11])).toBe(true);
     expect(containsSequence(bytes, [0x1d, 0x21, 0x00])).toBe(true);
+
+    const wide = run(EscPos.encode(Doc.style(Doc.line("W"), { width: 2, height: 1 })));
+    expect(containsSequence(wide, [0x1d, 0x21, 0x10])).toBe(true);
+
+    const tall = run(EscPos.encode(Doc.style(Doc.line("T"), { width: 1, height: 2 })));
+    expect(containsSequence(tall, [0x1d, 0x21, 0x01])).toBe(true);
     expect(containsSequence(bytes, [0x1b, 0x45, 0x00])).toBe(true);
     expect(containsSequence(bytes, [0x1b, 0x61, 0x00])).toBe(true);
   });

@@ -1,6 +1,7 @@
 import * as Array from "effect/Array";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as EResult from "effect/Result";
 import * as Str from "effect/String";
 import * as CheckDigit from "../barcode/CheckDigit.ts";
@@ -16,6 +17,7 @@ import * as Render from "../barcode/Render.ts";
 import * as UpcA from "../barcode/UpcA.ts";
 import type * as Doc from "./Doc.ts";
 import { PrinterEncodeError } from "./Error.ts";
+import * as Profile from "./Profile.ts";
 
 export type ProtocolName = "escpos" | "starprnt";
 
@@ -24,6 +26,7 @@ export type Codepage = "cp437" | "cp858" | "utf8";
 export interface EncodeOptions {
   readonly width?: number;
   readonly codepage?: Codepage;
+  readonly profile?: Profile.ProfileName | Profile.Profile;
 }
 
 export interface EncodeFailure {
@@ -46,6 +49,25 @@ export const fail = <A>(protocol: ProtocolName, reason: string): Result<A> => ({
 export const ok = <A>(value: A): Result<A> => ({ ok: true, value });
 
 const done: Result<null> = ok(null);
+
+export const resolveEncoderProfile = (
+  protocol: ProtocolName,
+  profile?: Profile.ProfileName | Profile.Profile,
+): Result<Option.Option<Profile.Profile>> => {
+  if (profile === undefined) {
+    return ok(Option.none());
+  }
+
+  const resolved = Profile.resolveProfile(profile);
+
+  if (Option.isNone(resolved)) {
+    const label = Predicate.isString(profile) ? profile : profile.name;
+
+    return fail(protocol, `Unknown printer profile "${label}"`);
+  }
+
+  return ok(resolved);
+};
 
 const CP437High =
   "\u00c7\u00fc\u00e9\u00e2\u00e4\u00e0\u00e5\u00e7\u00ea\u00eb\u00e8\u00ef\u00ee\u00ec\u00c4\u00c5" +
@@ -155,6 +177,7 @@ export interface QrRequest {
   readonly bytes: ReadonlyArray<number>;
   readonly size: number;
   readonly errorCorrection: "L" | "M" | "Q" | "H";
+  readonly model: Doc.QrCodeModel;
 }
 
 export interface ValidatedImage {
@@ -178,8 +201,11 @@ export interface ProtocolEncoder {
   codepage(codepage: Codepage): ReadonlyArray<number>;
   barcode(data: string, options: Doc.BarcodeOptions): Result<ReadonlyArray<number>>;
   qrCode(data: string, options: Doc.QrCodeOptions): Result<ReadonlyArray<number>>;
-  rasterImage(image: Doc.RasterImageData): Result<ReadonlyArray<number>>;
-  cut(mode: Doc.CutMode): ReadonlyArray<number>;
+  rasterImage(
+    image: Doc.RasterImageData,
+    options?: Doc.RasterImageOptions,
+  ): Result<ReadonlyArray<number>>;
+  cut(mode: Doc.CutMode, feed?: boolean | number): Result<ReadonlyArray<number>>;
   cashDrawerPulse(pin: 0 | 1): ReadonlyArray<number>;
   beep(count: number): Result<ReadonlyArray<number>>;
 }
@@ -748,7 +774,7 @@ const writeBlock = (
   }
 
   append(state.out, payload.value);
-  writeNewline(state);
+  state.cursor = state.width;
 
   return done;
 };
@@ -840,7 +866,7 @@ const encodeNode = (state: WalkerState, doc: Doc.Doc): Result<null> =>
       writeBlock(state, () => state.protocol.qrCode(node.data, node.options)),
     ),
     Match.tag("RasterImage", (node) =>
-      writeBlock(state, () => state.protocol.rasterImage(node.image)),
+      writeBlock(state, () => state.protocol.rasterImage(node.image, node.options)),
     ),
     Match.tag("Cut", (node) => {
       const modeResult = resolveCutMode(state.protocol.protocol, node.mode);
@@ -849,12 +875,18 @@ const encodeNode = (state: WalkerState, doc: Doc.Doc): Result<null> =>
         return modeResult;
       }
 
+      const payload = state.protocol.cut(modeResult.value, node.feed);
+
+      if (!payload.ok) {
+        return payload;
+      }
+
       if (state.cursor > 0) {
         writeNewline(state);
       }
 
-      append(state.out, state.protocol.cut(modeResult.value));
-      writeNewline(state);
+      append(state.out, payload.value);
+      state.cursor = state.width;
 
       return done;
     }),
@@ -965,6 +997,14 @@ const validateCode128Data = (protocol: ProtocolName, data: string): Result<null>
     return fail(protocol, "CODE128 barcode data must contain printable ASCII characters");
   }
 
+  if (Str.startsWith(data, "{")) {
+    const prefix = Str.slice(data, 0, 2);
+
+    if (data.length < 3 || (prefix !== "{A" && prefix !== "{B" && prefix !== "{C")) {
+      return fail(protocol, "CODE128 data must start with {A, {B, or {C");
+    }
+  }
+
   return done;
 };
 
@@ -1062,12 +1102,48 @@ export const validateBarcodeData = (
   }
 };
 
+interface NormalizedCode128 {
+  readonly data: string;
+  readonly mode?: "A" | "B" | "C";
+}
+
+const normalizeCode128 = (data: string): NormalizedCode128 => {
+  if (!Str.startsWith(data, "{")) {
+    return { data };
+  }
+
+  const prefix = Str.slice(data, 0, 2);
+
+  if (prefix === "{A") {
+    return { data: Str.slice(data, 2), mode: "A" };
+  }
+
+  if (prefix === "{B") {
+    return { data: Str.slice(data, 2), mode: "B" };
+  }
+
+  if (prefix === "{C") {
+    return { data: Str.slice(data, 2), mode: "C" };
+  }
+
+  return { data };
+};
+
+const encodeCode128Result = (data: string): EResult.Result<BitRun, BarcodeError> => {
+  const normalized = normalizeCode128(data);
+
+  return Code128.encodeResult(
+    normalized.data,
+    normalized.mode === undefined ? undefined : { mode: normalized.mode },
+  );
+};
+
 export const encodeBarcodeResult = (
   data: string,
   symbology: Doc.BarcodeSymbology,
 ): EResult.Result<BitRun, BarcodeError> =>
   Match.value(symbology).pipe(
-    Match.when("code128", () => Code128.encodeResult(data)),
+    Match.when("code128", () => encodeCode128Result(data)),
     Match.when("ean13", () => Ean13.encodeResult(data)),
     Match.when("ean8", () => Ean8.encodeResult(data)),
     Match.when("upca", () => UpcA.encodeResult(data)),
@@ -1158,6 +1234,12 @@ export const barcodeRasterImage = (
     return height;
   }
 
+  const width = resolveBarcodeWidth(protocol, options);
+
+  if (!width.ok) {
+    return width;
+  }
+
   const encoded = encodeBarcodeRun(protocol, data, options.symbology);
 
   if (!encoded.ok) {
@@ -1165,7 +1247,7 @@ export const barcodeRasterImage = (
   }
 
   const bitmap = Render.bitRunToRaster(encoded.value, {
-    moduleWidth: 2,
+    moduleWidth: Math.max(1, width.value - 1),
     height: height.value,
     quietZone: 10,
   });
@@ -1182,6 +1264,10 @@ export const qrCodeRasterImage = (
 
   if (!request.ok) {
     return request;
+  }
+
+  if (request.value.model !== 2) {
+    return fail(protocol, "QR model requires native rendering");
   }
 
   const encoded = Qr.encodeTextResult(data, {
@@ -1213,6 +1299,51 @@ export const resolveBarcodeHeight = (
   return ok(height);
 };
 
+export const resolveBarcodeWidth = (
+  protocol: ProtocolName,
+  options: Doc.BarcodeOptions,
+): Result<number> => {
+  const width = options.width ?? 3;
+
+  if (!Number.isInteger(width) || width < 2 || width > 6) {
+    return fail(protocol, "Barcode width must be an integer between 2 and 6");
+  }
+
+  return ok(width);
+};
+
+export const resolveBarcodeTextPosition = (
+  protocol: ProtocolName,
+  options: Doc.BarcodeOptions,
+): Result<"off" | "above" | "below" | "both"> => {
+  if (options.textPosition !== undefined) {
+    switch (options.textPosition) {
+      case "off":
+      case "above":
+      case "below":
+      case "both":
+        return ok(options.textPosition);
+      default:
+        return fail(protocol, "Unsupported barcode text position");
+    }
+  }
+
+  return ok(options.showText === true ? "below" : "off");
+};
+
+export const resolveBarcodeHriFont = (
+  protocol: ProtocolName,
+  options: Doc.BarcodeOptions,
+): Result<"A" | "B"> => {
+  const font = options.hriFont ?? "A";
+
+  if (font === "A" || font === "B") {
+    return ok(font);
+  }
+
+  return fail(protocol, "Unsupported barcode HRI font");
+};
+
 export const resolveQrRequest = (
   protocol: ProtocolName,
   data: string,
@@ -1230,21 +1361,35 @@ export const resolveQrRequest = (
 
   const size = options.size ?? 6;
 
-  if (!Number.isInteger(size) || size < 1 || size > 8) {
-    return fail(protocol, "QR code size must be an integer between 1 and 8");
+  if (!Number.isInteger(size) || size < 1 || size > 16) {
+    return fail(protocol, "QR code size must be an integer between 1 and 16");
   }
 
   const errorCorrection = options.errorCorrection ?? "M";
+
+  let errorCorrectionValid = true;
 
   switch (errorCorrection) {
     case "L":
     case "M":
     case "Q":
     case "H":
-      return ok({ bytes, size, errorCorrection });
+      break;
     default:
-      return fail(protocol, "Unsupported QR code error correction");
+      errorCorrectionValid = false;
   }
+
+  if (!errorCorrectionValid) {
+    return fail(protocol, "Unsupported QR code error correction");
+  }
+
+  const model = options.model ?? 2;
+
+  if (model !== 1 && model !== 2 && model !== "micro") {
+    return fail(protocol, "Unsupported QR code model");
+  }
+
+  return ok({ bytes, size, errorCorrection, model });
 };
 
 const validatePixels = (pixels: ReadonlyArray<number>): boolean => {
@@ -1313,13 +1458,21 @@ export const isBlackDot = (image: ValidatedImage, x: number, y: number): boolean
     const red = image.pixels[base] ?? 0;
     const green = image.pixels[base + 1] ?? 0;
     const blue = image.pixels[base + 2] ?? 0;
-    const alpha = image.pixels[base + 3] ?? 0;
+    const alpha = (image.pixels[base + 3] ?? 0) / 255;
 
     if (alpha === 0) {
       return false;
     }
 
-    return (red * 299 + green * 587 + blue * 114) / 1000 < 128;
+    const background = 255 * (1 - alpha);
+
+    const luminance =
+      ((red * alpha + background) * 299 +
+        (green * alpha + background) * 587 +
+        (blue * alpha + background) * 114) /
+      1000;
+
+    return luminance < 128;
   }
 
   const pixel = image.pixels[index] ?? 0;

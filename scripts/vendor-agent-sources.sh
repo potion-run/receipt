@@ -95,6 +95,9 @@ clone_source() {
   mkdir -p "$(dirname "$dest")"
   echo "clone ${owner}/${repo} @ ${ref}"
   git clone --depth 1 --branch "$ref" "$remote" "$dest"
+  if [[ -f "${dest}/.gitmodules" ]]; then
+    git -C "$dest" submodule update --init --recursive --depth 1
+  fi
   commit="$(git -C "$dest" rev-parse HEAD)"
 
   cat >"$metadata" <<EOF
@@ -173,5 +176,16 @@ clone_source lindell JsBarcode https://github.com/lindell/JsBarcode.git "${JSBAR
   "Reference-only JsBarcode ${JSBARCODE_VERSION} (MIT): read for 1D barcode encoding semantics and test suites. Never a dependency."
 
 require_version lindell JsBarcode . "${JSBARCODE_VERSION}"
+
+# Reference-only. python-escpos (MIT) is read for battle-tested ESC/POS and vendor-specific
+# printer behavior, device profiles, and command coverage, and is never imported.
+PYTHON_ESCPOS_VERSION="3.1"
+
+PYTHON_ESCPOS_REF="v${PYTHON_ESCPOS_VERSION}"
+
+require_tag python-escpos python-escpos https://github.com/python-escpos/python-escpos.git "${PYTHON_ESCPOS_REF}"
+
+clone_source python-escpos python-escpos https://github.com/python-escpos/python-escpos.git "${PYTHON_ESCPOS_REF}" \
+  "Reference-only python-escpos ${PYTHON_ESCPOS_VERSION} (MIT): read for battle-tested ESC/POS printer behavior, capabilities, and command coverage. Never a dependency."
 
 echo "done — agent sources under ${PREFIX}"

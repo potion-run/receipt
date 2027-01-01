@@ -46,3 +46,4 @@ Reference-only shallow clones live under `.agent_sources/github.com/<owner>/<rep
 - `at-point-of-sale/ReceiptPrinterEncoder` (`v4.0.0`, MIT) — ESC/POS, StarLine, and StarPRNT byte encoding semantics.
 - `nayuki/QR-Code-generator` (`v1.8.0`, MIT) — ISO/IEC 18004 QR matrix encoding semantics and test vectors.
 - `lindell/JsBarcode` (`v3.12.3`, MIT) — 1D barcode encoding semantics (`CODE128`, `EAN`, `UPC`, `CODE39`, `ITF14`) and test suites.
+- `python-escpos/python-escpos` (`v3.1`, MIT) — Battle-tested ESC/POS and vendor-specific printer behavior, capabilities, and command coverage.

@@ -107,8 +107,10 @@
     "./printer/Doc": "./src/printer/Doc.ts",
     "./printer/Error": "./src/printer/Error.ts",
     "./printer/EscPos": "./src/printer/EscPos.ts",
+    "./printer/Profile": "./src/printer/Profile.ts",
     "./printer/Router": "./src/printer/Router.ts",
     "./printer/StarPrnt": "./src/printer/StarPrnt.ts",
+    "./printer/Status": "./src/printer/Status.ts",
     "./printer/Svg": "./src/printer/Svg.ts",
     "./printer/Text": "./src/printer/Text.ts",
     "./printer/Transport": "./src/printer/Transport.ts",
@@ -417,6 +419,10 @@
         "types": "./dist/printer/EscPos.d.ts",
         "default": "./dist/printer/EscPos.js"
       },
+      "./printer/Profile": {
+        "types": "./dist/printer/Profile.d.ts",
+        "default": "./dist/printer/Profile.js"
+      },
       "./printer/Router": {
         "types": "./dist/printer/Router.d.ts",
         "default": "./dist/printer/Router.js"
@@ -424,6 +430,10 @@
       "./printer/StarPrnt": {
         "types": "./dist/printer/StarPrnt.d.ts",
         "default": "./dist/printer/StarPrnt.js"
+      },
+      "./printer/Status": {
+        "types": "./dist/printer/Status.d.ts",
+        "default": "./dist/printer/Status.js"
       },
       "./printer/Svg": {
         "types": "./dist/printer/Svg.d.ts",

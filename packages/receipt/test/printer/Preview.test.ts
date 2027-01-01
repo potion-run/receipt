@@ -329,6 +329,38 @@ describe("Svg preview", () => {
     expect(qrSvg).not.toContain("[QR Code]");
   });
 
+  it("renders barcode labels above and on both sides", () => {
+    const above = Svg.render(
+      Doc.barcode("4006381333931", {
+        symbology: "ean13",
+        textPosition: "above",
+      }),
+    );
+
+    assertXmlStructure(above);
+    expect(above).toMatch(/4006381333931[\s\S]*<path/u);
+
+    const both = Svg.render(
+      Doc.barcode("4006381333931", {
+        symbology: "ean13",
+        textPosition: "both",
+      }),
+    );
+
+    assertXmlStructure(both);
+    expect(Str.split(both, "4006381333931").length - 1).toBe(2);
+
+    const off = Svg.render(
+      Doc.barcode("4006381333931", {
+        symbology: "ean13",
+        textPosition: "off",
+      }),
+    );
+
+    assertXmlStructure(off);
+    expect(off).not.toContain("4006381333931");
+  });
+
   it("uses sensible defaults and handles empty documents", () => {
     const empty = Svg.render(Doc.empty);
 

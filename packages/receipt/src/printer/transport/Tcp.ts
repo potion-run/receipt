@@ -15,6 +15,8 @@ const defaultPort = 9100;
 
 const defaultTimeoutMs = 5000;
 
+const defaultMaxBytes = 16;
+
 const transportName = "tcp";
 
 const resolvePort = (port?: number): number => {
@@ -31,6 +33,14 @@ const resolveTimeoutMs = (timeoutMs?: number): number => {
   }
 
   return timeoutMs;
+};
+
+const resolveMaxBytes = (maxBytes?: number): number => {
+  if (maxBytes === undefined || !Number.isFinite(maxBytes) || maxBytes <= 0) {
+    return defaultMaxBytes;
+  }
+
+  return Math.trunc(maxBytes);
 };
 
 const makeError = (reason: string): PrinterTransportError =>
@@ -192,9 +202,130 @@ const writeBytes = Effect.fn("TcpPrinterTransport.write")(function* (
   );
 });
 
+const exchangeBytes = (
+  socket: Net.Socket,
+  config: TcpTransportConfig,
+  bytes: Uint8Array,
+  maxBytes: number,
+): Effect.Effect<Uint8Array, PrinterTransportError> =>
+  Effect.callback<Uint8Array, PrinterTransportError>((resume) => {
+    const port = resolvePort(config.port);
+    const chunks: Array<number> = [];
+    let finished = false;
+
+    const cleanup = () => {
+      socket.setTimeout(0);
+      socket.removeListener("data", onData);
+      socket.removeListener("error", onError);
+      socket.removeListener("end", onEnd);
+      socket.removeListener("close", onEnd);
+      socket.removeListener("timeout", onTimeout);
+    };
+
+    const succeed = () => {
+      if (finished) {
+        return;
+      }
+
+      finished = true;
+      cleanup();
+      resume(Effect.succeed(Uint8Array.from(chunks)));
+    };
+
+    const fail = (error: Error) => {
+      if (finished) {
+        return;
+      }
+
+      finished = true;
+      cleanup();
+      resume(
+        Effect.fail(makeCauseError(`Failed to query TCP printer at ${config.host}:${port}`, error)),
+      );
+    };
+
+    const onData = (chunk: Uint8Array) => {
+      if (finished) {
+        return;
+      }
+
+      for (const value of chunk) {
+        if (chunks.length >= maxBytes) {
+          break;
+        }
+
+        chunks.push(value);
+      }
+
+      if (chunks.length >= maxBytes) {
+        succeed();
+
+        return;
+      }
+
+      socket.setTimeout(25);
+    };
+
+    const onError = (error: Error) => fail(error);
+    const onEnd = () => succeed();
+    const onTimeout = () => succeed();
+
+    socket.on("data", onData);
+    socket.once("error", onError);
+    socket.once("end", onEnd);
+    socket.once("close", onEnd);
+    socket.once("timeout", onTimeout);
+
+    socket.write(bytes, (error) => {
+      if (error === undefined || error === null || finished) {
+        return;
+      }
+
+      fail(error);
+    });
+
+    return Effect.sync(() => {
+      if (finished) {
+        return;
+      }
+
+      finished = true;
+      cleanup();
+      socket.destroy();
+    });
+  });
+
+const queryBytes = Effect.fn("TcpPrinterTransport.query")(function* (
+  config: TcpTransportConfig,
+  bytes: Uint8Array,
+  maxBytes?: number,
+) {
+  const port = resolvePort(config.port);
+  const timeoutMs = resolveTimeoutMs(config.timeoutMs);
+  const limit = resolveMaxBytes(maxBytes);
+
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const socket = yield* Effect.acquireRelease(connectWithTimeout(config), closeSocket);
+
+      const response = yield* Effect.timeoutOption(
+        exchangeBytes(socket, config, bytes, limit),
+        timeoutMs,
+      );
+
+      if (Option.isNone(response)) {
+        return yield* makeError(`Timed out querying TCP printer at ${config.host}:${port}`);
+      }
+
+      return response.value;
+    }),
+  );
+});
+
 export const layer = (config: TcpTransportConfig): Layer.Layer<Transport.PrinterTransport> => {
   const service = Transport.PrinterTransport.of({
     write: (bytes) => writeBytes(config, bytes),
+    query: (bytes, maxBytes) => queryBytes(config, bytes, maxBytes),
   });
 
   return Layer.succeed(Transport.PrinterTransport, service);

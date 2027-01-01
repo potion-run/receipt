@@ -262,6 +262,13 @@ const barcodeTextX = (align: Doc.Alignment, x: number, width: number): number =>
     Match.exhaustive,
   );
 
+const barcodeTextPosition = (options: Doc.BarcodeOptions): "off" | "above" | "below" | "both" =>
+  options.textPosition === undefined
+    ? options.showText === false
+      ? "off"
+      : "below"
+    : options.textPosition;
+
 const renderBarcodeBlock = (
   block: BarcodeBlock,
   y: number,
@@ -275,6 +282,9 @@ const renderBarcodeBlock = (
   );
 
   const barHeight = resolveBarcodeHeight(block.options);
+  const textPosition = barcodeTextPosition(block.options);
+  const showAbove = textPosition === "above" || textPosition === "both";
+  const showBelow = textPosition === "below" || textPosition === "both";
 
   const path = Render.bitRunToSvgPath(block.bitRun, {
     moduleWidth,
@@ -283,25 +293,32 @@ const renderBarcodeBlock = (
   });
 
   const x = alignedX(layout.padding, layout.contentWidth, path.width, block.align);
+  const pathY = showAbove ? y + layout.lineHeight : y;
+  const anchor = barcodeTextAnchor(block.align);
+  const textX = barcodeTextX(block.align, x, path.width);
+  const elements: Array<string> = [];
 
-  const elements: Array<string> = [
-    `    <path d="${path.path}" transform="translate(${formatNumber(x)} ${formatNumber(y)})" fill="#1f1f1f"/>`,
-  ];
+  if (showAbove) {
+    elements.push(
+      `    <text x="${formatNumber(textX)}" y="${formatNumber(y + layout.fontSize)}" text-anchor="${anchor}" xml:space="preserve">${escapeXml(block.bitRun.text)}</text>`,
+    );
+  }
 
-  let height = barHeight;
+  elements.push(
+    `    <path d="${path.path}" transform="translate(${formatNumber(x)} ${formatNumber(pathY)})" fill="#1f1f1f"/>`,
+  );
 
-  if (block.options.showText !== false) {
-    const anchor = barcodeTextAnchor(block.align);
-    const textX = barcodeTextX(block.align, x, path.width);
-    const baseline = y + barHeight + layout.fontSize;
+  if (showBelow) {
+    const baseline = pathY + barHeight + layout.fontSize;
 
     elements.push(
       `    <text x="${formatNumber(textX)}" y="${formatNumber(baseline)}" text-anchor="${anchor}" xml:space="preserve">${escapeXml(block.bitRun.text)}</text>`,
     );
-    height += layout.lineHeight;
   }
 
-  return { elements, height };
+  const textLines = (showAbove ? 1 : 0) + (showBelow ? 1 : 0);
+
+  return { elements, height: barHeight + textLines * layout.lineHeight };
 };
 
 const renderQrBlock = (block: QrBlock, y: number, layout: RenderLayout): RenderedBlock => {
